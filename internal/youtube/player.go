@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"ytsabr/internal/errors"
@@ -28,6 +29,14 @@ type Video struct {
 	DurationSeconds int    `json:"duration_seconds"`
 	Thumbnail       string `json:"thumbnail"`
 	IsLive          bool   `json:"is_live"`
+}
+
+// Details is the part of a video description that searches and playlists do not have.
+type Details struct {
+	ChannelID   string   `json:"channel_id"`
+	ViewCount   int64    `json:"view_count"`
+	Description string   `json:"description"`
+	Keywords    []string `json:"keywords"`
 }
 
 // Subtitle describes one subtitle track.
@@ -71,6 +80,7 @@ type speech struct {
 // Player is the playback data of a video.
 type Player struct {
 	Video     Video
+	Details   Details
 	Formats   []Format
 	Subtitles []Subtitle
 	Client    sabr.Client
@@ -110,12 +120,16 @@ type playerResponse struct {
 		} `json:"playerCaptionsTracklistRenderer"`
 	} `json:"captions"`
 	VideoDetails struct {
-		ID        string `json:"videoId"`
-		Title     string `json:"title"`
-		Author    string `json:"author"`
-		Seconds   int    `json:"lengthSeconds,string"`
-		IsLive    bool   `json:"isLive"`
-		Thumbnail struct {
+		ID          string   `json:"videoId"`
+		Title       string   `json:"title"`
+		Author      string   `json:"author"`
+		Seconds     int      `json:"lengthSeconds,string"`
+		IsLive      bool     `json:"isLive"`
+		ChannelID   string   `json:"channelId"`
+		Views       string   `json:"viewCount"`
+		Description string   `json:"shortDescription"`
+		Keywords    []string `json:"keywords"`
+		Thumbnail   struct {
 			Thumbnails any `json:"thumbnails"`
 		} `json:"thumbnail"`
 	} `json:"videoDetails"`
@@ -200,11 +214,14 @@ func (a *API) player(ctx context.Context, access Access, videoID, reload string)
 		return nil, errors.New(errors.NotPlayable, "%s", reason)
 	}
 	details := response.VideoDetails
+	// A missing or hidden count stays zero.
+	views, _ := strconv.ParseInt(details.Views, 10, 64)
 	player := &Player{
 		Video: Video{
 			ID: details.ID, URL: VideoURL(details.ID), Title: details.Title, Author: details.Author,
 			DurationSeconds: details.Seconds, Thumbnail: lastURL(details.Thumbnail.Thumbnails), IsLive: details.IsLive,
 		},
+		Details: Details{ChannelID: details.ChannelID, ViewCount: views, Description: details.Description, Keywords: append([]string{}, details.Keywords...)},
 		Formats: response.StreamingData.Formats, Client: app.Client, api: a, access: access,
 	}
 	for _, track := range response.Captions.Renderer.Tracks {

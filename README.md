@@ -22,7 +22,7 @@ Requires Go 1.27 or later to build.
 
 | Command | Result |
 |---|---|
-| `info <video>` | Description, formats, audio languages and subtitles |
+| `info <video>` | Title, author, channel, views, description, keywords, formats, audio languages and subtitles |
 | `download <video\|playlist>...` | Video or audio files |
 | `subtitles <video\|playlist>...` | Subtitle files |
 | `search <text>` | Videos, or playlists with `--playlists` |
@@ -37,6 +37,7 @@ A target is an identifier or an address. An address with a video and a playlist 
 ./ytsabr download --max-height 2160 --video-codec av1,vp9 --audio-codec opus aqz-KE-bpKQ
 ./ytsabr download --audio-only --audio-language pt 0e3GPea1Tyg
 ./ytsabr download --subtitles en,fr --embed-subtitles --container mkv kXYiU_JCYtU
+./ytsabr download --audio-only --search "linkin park numb"
 ./ytsabr download --audio-only --limit 20 "https://www.youtube.com/playlist?list=PL9LkJszkF_Z6bJ82689htd2wch-HVbzCO"
 ```
 
@@ -58,9 +59,10 @@ A target is an identifier or an address. An address with a video and a playlist 
 | `--output-dir` | `.` | Directory of the files |
 | `--name` | `{title} [{id}]` | File name with `{title}`, `{id}`, `{author}`, `{language}` and `{height}` |
 | `--overwrite` | off | Replace existing files |
+| `--search` | none | Also use the first video found by a text, except live streams |
 | `--limit` | 100 | Videos read from each playlist |
 
-`subtitles` accepts the subtitle, output and limit flags. The standard dynamic range is preferred over HDR; an HDR format needs `--video-itag`. Files appear in the output directory only when they are complete.
+`subtitles` accepts the subtitle, output, search and limit flags. The standard dynamic range is preferred over HDR; an HDR format needs `--video-itag`. Files appear in the output directory only when they are complete.
 
 ### Interrupted downloads
 
@@ -117,14 +119,14 @@ One request per line, one answer per line in completion order. `id` is returned 
 | `op` | Fields |
 |---|---|
 | `info` | `target` |
-| `download` | `target`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `progress` |
-| `subtitles` | `target`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite` |
+| `download` | `target` or `query`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `progress` |
+| `subtitles` | `target` or `query`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite` |
 | `search` | `query`, `playlists`, `limit` (10) |
 | `playlist` | `target`, `limit` (10) |
 | `cancel` | `request_id` |
 | `version`, `ping` | |
 
-Codecs and subtitles are JSON lists. `download` and `subtitles` accept one video; `playlist` lists the videos of a playlist.
+Codecs and subtitles are JSON lists. `download` and `subtitles` accept one video, or use the first video found by `query`, except live streams; `playlist` lists the videos of a playlist.
 
 ### Progress
 

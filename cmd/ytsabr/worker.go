@@ -107,7 +107,16 @@ func handle(ctx context.Context, e *engine.Engine, r request) (any, error) {
 	case "info":
 		return info(ctx, e, r.Target)
 	case "download", "subtitles":
-		videoID, err := videoTarget(r.Target)
+		var videoID string
+		var err error
+		switch {
+		case r.Query == "":
+			videoID, err = videoTarget(r.Target)
+		case r.Target != "":
+			err = errors.New(errors.InvalidRequest, "target and query are exclusive")
+		default:
+			videoID, err = firstVideo(ctx, e, r.Query)
+		}
 		if err != nil {
 			return nil, err
 		}

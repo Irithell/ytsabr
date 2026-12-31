@@ -150,6 +150,7 @@ func describe(format youtube.Format) FormatInfo {
 // Info is the description of a video and of everything it offers.
 type Info struct {
 	youtube.Video
+	youtube.Details
 	Formats        []FormatInfo       `json:"formats"`
 	AudioLanguages []string           `json:"audio_languages"`
 	Subtitles      []youtube.Subtitle `json:"subtitles"`
@@ -164,7 +165,7 @@ func (e *Engine) Info(ctx context.Context, videoID string) (*Info, error) {
 		if err != nil {
 			return err
 		}
-		info = &Info{Video: player.Video, Formats: []FormatInfo{}, AudioLanguages: []string{}, Subtitles: player.Subtitles, UsedAccount: access.Account}
+		info = &Info{Video: player.Video, Details: player.Details, Formats: []FormatInfo{}, AudioLanguages: []string{}, Subtitles: player.Subtitles, UsedAccount: access.Account}
 		if info.Subtitles == nil {
 			info.Subtitles = []youtube.Subtitle{}
 		}

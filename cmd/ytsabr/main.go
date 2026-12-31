@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -87,13 +88,16 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 	flags.SetOutput(io.Discard)
 	common, err := config.Bind(flags)
 	options := defaults()
-	playlists, limit := false, 1
+	playlists, limit, query := false, 1, ""
 	switch command {
-	case "download":
-		bindDownload(flags, &options)
+	case "download", "subtitles":
+		if command == "download" {
+			bindDownload(flags, &options)
+		} else {
+			bindSubtitles(flags, &options)
+		}
 		flags.IntVar(&limit, "limit", 100, "videos read from each playlist")
-	case "subtitles":
-		bindSubtitles(flags, &options)
+		flags.StringVar(&query, "search", "", "also use the first video found by this text")
 	case "search":
 		flags.BoolVar(&playlists, "playlists", false, "search playlists instead of videos")
 		flags.IntVar(&limit, "limit", 10, "number of results")
@@ -140,6 +144,13 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 	case "search":
 		return finish(search(ctx, e, strings.Join(targets, " "), playlists, limit))
 	case "download", "subtitles":
+		if query != "" {
+			videoID, err := firstVideo(ctx, e, query)
+			if err != nil {
+				return finish(nil, err)
+			}
+			targets = append(targets, videoID)
+		}
 		return batch(ctx, e, command, targets, options, limit, common.Concurrency, output, common.Pretty)
 	}
 	if len(targets) != 1 {
@@ -239,6 +250,19 @@ func search(ctx context.Context, e *engine.Engine, query string, playlists bool,
 		return e.API().SearchPlaylists(ctx, query, limit)
 	}
 	return e.API().SearchVideos(ctx, query, limit)
+}
+
+// firstVideo returns the first video of a search that is not a live stream.
+func firstVideo(ctx context.Context, e *engine.Engine, query string) (string, error) {
+	videos, err := e.API().SearchVideos(ctx, query, 10)
+	if err != nil {
+		return "", err
+	}
+	index := slices.IndexFunc(videos, func(video youtube.Video) bool { return !video.IsLive })
+	if index < 0 {
+		return "", errors.New(errors.VideoUnavailable, "search found no video")
+	}
+	return videos[index].ID, nil
 }
 
 // fetch downloads the files of one video.

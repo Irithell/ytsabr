@@ -46,7 +46,7 @@ func TestWorkerInvalid(t *testing.T) {
 	input := strings.Join([]string{
 		`not json`, "", `{"id":1,"op":"other"}`, `{"id":"two","op":"search"}`, `{"id":3,"op":"info","target":"https://example.com"}`,
 		`{"id":4,"op":"download","target":"jNQXAC9IVRw","max_height":0}`, `{"id":5,"op":"playlist","target":"jNQXAC9IVRw"}`,
-		`{"id":6,"op":"search","query":"a","limit":0}`, `{"id":7,"op":"search","query":"` + strings.Repeat("a", maxLine) + `"}`,
+		`{"id":6,"op":"search","query":"a","limit":0}`, `{"id":8,"op":"download","target":"jNQXAC9IVRw","query":"a"}`, `{"id":7,"op":"search","query":"` + strings.Repeat("a", maxLine) + `"}`,
 	}, "\n")
 	var output bytes.Buffer
 	if !loop(newEngine(t), time.Second, nil, strings.NewReader(input), &output) {
@@ -60,7 +60,7 @@ func TestWorkerInvalid(t *testing.T) {
 		}
 		identifiers[string(result.ID)] = true
 	}
-	if len(identifiers) != 7 || !identifiers[`"two"`] || !identifiers["6"] {
+	if len(identifiers) != 8 || !identifiers[`"two"`] || !identifiers["6"] {
 		t.Errorf("identifiers = %v", identifiers)
 	}
 }
