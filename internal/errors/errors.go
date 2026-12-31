@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
+	"net/url"
 )
 
 // Code identifies an error condition in JSON responses.
@@ -25,6 +27,8 @@ const (
 	NotPlayable         Code = "ERR_NOT_PLAYABLE"
 	VideoUnavailable    Code = "ERR_VIDEO_UNAVAILABLE"
 	LiveNotSupported    Code = "ERR_LIVE_NOT_SUPPORTED"
+	NoResults           Code = "ERR_NO_RESULTS"
+	DurationLimit       Code = "ERR_DURATION_LIMIT"
 	PlaylistUnavailable Code = "ERR_PLAYLIST_UNAVAILABLE"
 	FormatNotFound      Code = "ERR_FORMAT_NOT_FOUND"
 	LanguageNotFound    Code = "ERR_LANGUAGE_NOT_FOUND"
@@ -64,10 +68,30 @@ func Is(err error, code Code) bool {
 	return errors.As(err, &known) && known.Code == code
 }
 
+// Network returns the error of a failed request. An ended context has priority, and the message has the host without
+// the rest of the address, which can hold session data. A time limit of the request itself is a network failure.
+func Network(ctx context.Context, err error) error {
+	var known *Error
+	var request *url.Error
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &known):
+		return known
+	case errors.As(err, &request):
+		if address, parseErr := url.Parse(request.URL); parseErr == nil {
+			return New(NetworkFailed, "%s: %v", address.Hostname(), request.Err)
+		}
+		err = request.Err
+	}
+	return New(NetworkFailed, "%v", err)
+}
+
 // From converts any error to an error with a code.
 func From(err error) *Error {
 	var known *Error
 	var network net.Error
+	var path *fs.PathError
 	switch {
 	case errors.As(err, &known):
 		return known
@@ -75,6 +99,8 @@ func From(err error) *Error {
 		return New(Timeout, "time limit reached")
 	case errors.Is(err, context.Canceled):
 		return New(Canceled, "operation canceled")
+	case errors.As(err, &path):
+		return New(FileIO, "%v", err)
 	case errors.As(err, &network):
 		return New(NetworkFailed, "%v", err)
 	}

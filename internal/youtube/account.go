@@ -32,7 +32,7 @@ var signatures = [3]struct{ scheme, cookie string }{
 func LoadAccount(path string) (*Account, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, errors.New(errors.CookiesInvalid, "%v", err)
+		return nil, errors.New(errors.CookiesInvalid, "cookies file: %v", err)
 	}
 	defer file.Close()
 	account := &Account{}
@@ -59,10 +59,10 @@ func LoadAccount(path string) (*Account, error) {
 		}
 	}
 	if err := lines.Err(); err != nil {
-		return nil, errors.New(errors.CookiesInvalid, "%v", err)
+		return nil, errors.New(errors.CookiesInvalid, "cookies file: %v", err)
 	}
 	if account.secrets == [3]string{} {
-		return nil, errors.New(errors.CookiesInvalid, "file has no valid YouTube session")
+		return nil, errors.New(errors.CookiesInvalid, "cookies file has no valid YouTube session")
 	}
 	account.cookies = strings.Join(pairs, "; ")
 	return account, nil

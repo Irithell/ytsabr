@@ -56,17 +56,23 @@ var accountErrors = []errors.Code{errors.AgeRestricted, errors.PrivateVideo, err
 
 // withAccess runs an operation with anonymous sessions and, by policy, with the account.
 func (e *Engine) withAccess(ctx context.Context, operation func(youtube.Access) error) error {
+	var anonymous error
 	if e.config.Account != config.AccountAlways {
-		err := e.withSession(ctx, operation)
-		if err == nil || !e.api.HasAccount() || !slices.Contains(accountErrors, errors.From(err).Code) {
-			return err
+		anonymous = e.withSession(ctx, operation)
+		if anonymous == nil || !e.api.HasAccount() || !slices.Contains(accountErrors, errors.From(anonymous).Code) {
+			return anonymous
 		}
 	}
 	access, err := e.api.AccountAccess(ctx)
 	if err != nil {
 		return err
 	}
-	return operation(access)
+	err = operation(access)
+	if anonymous != nil && errors.Is(err, errors.VideoUnavailable) {
+		// The account client hides the reason, such as a private video.
+		return anonymous
+	}
+	return err
 }
 
 // withSession runs an operation with saved sessions and then with new ones.
@@ -217,9 +223,18 @@ func (o SubtitleOptions) choose(available []youtube.Subtitle) ([]youtube.Subtitl
 		if o.Automatic && (!found || wanted == "all") {
 			found = add(wanted, true) || found
 		}
-		if !found {
-			return nil, errors.New(errors.SubtitleNotFound, "subtitle %s is not available", wanted)
+		if found {
+			continue
 		}
+		switch {
+		case len(available) == 0:
+			return nil, errors.New(errors.SubtitleNotFound, "video has no subtitles")
+		case wanted == "all":
+			return nil, errors.New(errors.SubtitleNotFound, "video has only automatic subtitles")
+		case add(wanted, true):
+			return nil, errors.New(errors.SubtitleNotFound, "subtitle %s is only automatic", wanted)
+		}
+		return nil, errors.New(errors.SubtitleNotFound, "subtitle %s is not available", wanted)
 	}
 	return chosen, nil
 }

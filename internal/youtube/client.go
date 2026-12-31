@@ -179,7 +179,7 @@ func (a *API) send(request *http.Request, userAgent string, access Access) ([]by
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, errors.Network(request.Context(), err)
 	}
 	defer response.Body.Close()
 	name := strings.TrimPrefix(request.URL.Path, "/youtubei/v1/")
@@ -191,5 +191,9 @@ func (a *API) send(request *http.Request, userAgent string, access Access) ([]by
 	case response.StatusCode != http.StatusOK:
 		return nil, errors.New(errors.RequestFailed, "%s returned status %d", name, response.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(response.Body, maxResponse))
+	content, err := io.ReadAll(io.LimitReader(response.Body, maxResponse))
+	if err != nil {
+		return nil, errors.Network(request.Context(), err)
+	}
+	return content, nil
 }

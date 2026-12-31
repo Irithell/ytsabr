@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 
 	"ytsabr/internal/config"
 	"ytsabr/internal/engine"
+	"ytsabr/internal/youtube"
 )
 
 // proxy receives the connections of the tests and never answers, so no request reaches YouTube.
@@ -159,12 +161,69 @@ func TestPretty(t *testing.T) {
 	}
 }
 
+// TestParse checks flags after arguments and identifiers that start with a hyphen.
+func TestParse(t *testing.T) {
+	for line, want := range map[string]string{
+		"a --limit 5 b":           "[a b] 5",
+		"--limit 5 -- --b -c":     "[--b -c] 5",
+		"-IE6re6Z29c --limit 5":   "[-IE6re6Z29c] 5",
+		"--limit 5 -IE6re6Z29c b": "[-IE6re6Z29c b] 5",
+		"":                        "[] 1",
+		"a --other":               "flag provided but not defined: -other",
+		"a --limitations":         "flag provided but not defined: -limitations",
+		"--limit -IE6re6Z29c":     `invalid value "-IE6re6Z29c" for flag -limit: parse error`,
+	} {
+		flags := flag.NewFlagSet("test", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		limit := flags.Int("limit", 1, "")
+		values, err := parse(flags, strings.Fields(line))
+		got := fmt.Sprint(values, *limit)
+		if err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("parse(%q) = %s, want %s", line, got, want)
+		}
+	}
+}
+
+// TestReadRequest checks the messages of invalid lines and that the identifier is kept.
+func TestReadRequest(t *testing.T) {
+	for line, want := range map[string]string{
+		`{"id":7,"op":"info"}`:      "7 <nil>",
+		`{"limit":"5","id":7}`:      "7 ERR_INVALID_REQUEST: field limit does not accept a value of type string",
+		`{"max_heigth":144,"id":7}`: `7 ERR_INVALID_REQUEST: unknown field "max_heigth"`,
+		`{"id":7,"subtitles":"pt"}`: "7 ERR_INVALID_REQUEST: field subtitles does not accept a value of type string",
+		`[1]`:                       " ERR_INVALID_REQUEST: request is not a JSON object",
+		`{"id":7`:                   " ERR_INVALID_REQUEST: request is not valid JSON",
+		`{"id":7} {"id":8}`:         " ERR_INVALID_REQUEST: request is not valid JSON",
+	} {
+		r, err := readRequest([]byte(line))
+		if got := fmt.Sprint(string(r.ID), " ", err); got != want {
+			t.Errorf("readRequest(%s) = %s, want %s", line, got, want)
+		}
+	}
+}
+
+// TestWithinDuration checks the limit and videos without a known duration.
+func TestWithinDuration(t *testing.T) {
+	for _, test := range []struct {
+		seconds, limit int
+		want           bool
+	}{{600, 600, true}, {601, 600, false}, {0, 600, false}, {0, 0, true}, {9000, 0, true}} {
+		if got := withinDuration(youtube.Video{DurationSeconds: test.seconds}, test.limit); got != test.want {
+			t.Errorf("duration %d with limit %d = %t", test.seconds, test.limit, got)
+		}
+	}
+}
+
 // TestRunInvalid checks the answer and the status of invalid commands.
 func TestRunInvalid(t *testing.T) {
 	t.Setenv("YTSABR_CACHE_DIR", t.TempDir())
 	for _, arguments := range [][]string{
 		{"other"}, {"info"}, {"info", "a", "b"}, {"download"}, {"download", "--container", "avi", "jNQXAC9IVRw"}, {"download", "--name", "{x}", "jNQXAC9IVRw"},
 		{"download", "--embed-subtitles", "jNQXAC9IVRw"}, {"search", "--limit", "0", "a"}, {"info", "--missing"}, {"info", "--account", "always", "jNQXAC9IVRw"},
+		{"doctor", "a"}, {"info", ""}, {"search", "--max-duration-seconds", "-1", "a"}, {"search", "--playlists", "--max-duration-seconds", "9", "a"},
 	} {
 		var output bytes.Buffer
 		if run(arguments[0], arguments[1:], nil, &output, io.Discard) {

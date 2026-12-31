@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"ytsabr/internal/errors"
@@ -23,6 +24,8 @@ type DownloadOptions struct {
 	Directory string
 	Name      string
 	Overwrite bool
+	// MaxDuration is the greatest accepted duration in seconds, or zero for none.
+	MaxDuration int
 	// Progress receives the state of the download, in order and before the result. It is optional.
 	Progress func(Progress)
 }
@@ -39,6 +42,14 @@ func (o DownloadOptions) Validate() error {
 		return errors.New(errors.InvalidRequest, "embedded subtitles need a video and a subtitle language")
 	}
 	return media.ValidateName(o.Name)
+}
+
+// checkDuration reports an error when a video is longer than the limit.
+func (o DownloadOptions) checkDuration(video youtube.Video) error {
+	if o.MaxDuration > 0 && video.DurationSeconds > o.MaxDuration {
+		return errors.New(errors.DurationLimit, "video has %d seconds, above the limit of %d", video.DurationSeconds, o.MaxDuration)
+	}
+	return nil
 }
 
 // File is one written file.
@@ -63,6 +74,9 @@ type Download struct {
 func (e *Engine) Download(ctx context.Context, videoID string, options DownloadOptions) (*Download, error) {
 	if err := options.Validate(); err != nil {
 		return nil, err
+	}
+	if _, err := exec.LookPath(e.config.FFmpeg); err != nil {
+		return nil, errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
 	}
 	select {
 	case e.slots <- struct{}{}:
@@ -123,6 +137,9 @@ func (e *Engine) SubtitleFiles(ctx context.Context, videoID string, options Down
 		if err != nil {
 			return err
 		}
+		if err := options.checkDuration(player.Video); err != nil {
+			return err
+		}
 		tracks, err := options.Subtitles.choose(player.Subtitles)
 		if err != nil {
 			return err
@@ -180,6 +197,9 @@ func (e *Engine) download(ctx context.Context, access youtube.Access, videoID st
 	}
 	if player.Video.IsLive {
 		return nil, errors.New(errors.LiveNotSupported, "video is a live stream")
+	}
+	if err := options.checkDuration(player.Video); err != nil {
+		return nil, err
 	}
 	selection, err := media.Choose(player.Formats, options.Preferences)
 	if err != nil {

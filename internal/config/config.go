@@ -2,6 +2,7 @@
 package config
 
 import (
+	stderrors "errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -65,10 +66,11 @@ func Bind(flags *flag.FlagSet) (*Config, error) {
 		number.set(value)
 		flags.Func(number.name, number.usage+" (default "+strconv.Itoa(value)+")", func(raw string) error {
 			parsed, err := strconv.Atoi(raw)
-			if err == nil {
-				number.set(parsed)
+			if err != nil {
+				return stderrors.New("not a number")
 			}
-			return err
+			number.set(parsed)
+			return nil
 		})
 	}
 	return c, nil

@@ -73,18 +73,32 @@ func Choose(formats []youtube.Format, p Preferences) (*Selection, error) {
 		return &Selection{Audio: audio, Extension: map[string]string{"aac": "m4a", "opus": "opus"}[audioCodec]}, nil
 	}
 	var videos []youtube.Format
+	lowest := 0
 	for _, format := range formats {
 		kind, codec := format.Kind()
 		if kind != "video" {
 			continue
 		}
-		if p.VideoItag != 0 && format.Itag == p.VideoItag ||
-			p.VideoItag == 0 && Height(format) <= p.MaxHeight && slices.Contains(p.VideoCodecs, codec) && accepts(p.Container, codec) {
+		switch {
+		case p.VideoItag != 0:
+			if format.Itag == p.VideoItag {
+				videos = append(videos, format)
+			}
+		case !slices.Contains(p.VideoCodecs, codec) || !accepts(p.Container, codec):
+		case Height(format) > p.MaxHeight:
+			lowest = min(cmp.Or(lowest, Height(format)), Height(format))
+		default:
 			videos = append(videos, format)
 		}
 	}
-	if len(videos) == 0 {
-		return nil, errors.New(errors.FormatNotFound, "no video format matches the request")
+	switch {
+	case len(videos) > 0:
+	case p.VideoItag != 0:
+		return nil, errors.New(errors.FormatNotFound, "video format %d is not available", p.VideoItag)
+	case lowest > 0:
+		return nil, errors.New(errors.FormatNotFound, "lowest video format has height %d, above the limit of %d", lowest, p.MaxHeight)
+	default:
+		return nil, errors.New(errors.FormatNotFound, "no video format has codec %s and container %s", strings.Join(p.VideoCodecs, " or "), p.Container)
 	}
 	video := slices.MaxFunc(videos, func(a, b youtube.Format) int {
 		_, first := a.Kind()
@@ -139,9 +153,15 @@ func chooseAudio(formats []youtube.Format, p Preferences) (youtube.Format, error
 	if len(audios) == 0 {
 		if p.Language != "" && !slices.ContainsFunc(languages, func(code string) bool { return MatchLanguage(p.Language, code) }) {
 			slices.Sort(languages)
-			return youtube.Format{}, errors.New(errors.LanguageNotFound, "audio language %s is not available: %s", p.Language, cmp.Or(strings.Join(languages, ", "), "one language without code"))
+			if len(languages) == 0 {
+				return youtube.Format{}, errors.New(errors.LanguageNotFound, "audio language %s is not available: video has only the original audio", p.Language)
+			}
+			return youtube.Format{}, errors.New(errors.LanguageNotFound, "audio language %s is not available: video has %s", p.Language, strings.Join(languages, ", "))
 		}
-		return youtube.Format{}, errors.New(errors.FormatNotFound, "no audio format matches the request")
+		if p.AudioItag != 0 {
+			return youtube.Format{}, errors.New(errors.FormatNotFound, "audio format %d is not available", p.AudioItag)
+		}
+		return youtube.Format{}, errors.New(errors.FormatNotFound, "no audio format has codec %s and container %s", strings.Join(p.AudioCodecs, " or "), p.Container)
 	}
 	return slices.MaxFunc(audios, func(a, b youtube.Format) int {
 		first, _ := a.Language()

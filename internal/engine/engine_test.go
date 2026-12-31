@@ -221,6 +221,19 @@ func TestPrepare(t *testing.T) {
 	}
 }
 
+// TestCheckDuration checks the duration limit of a download.
+func TestCheckDuration(t *testing.T) {
+	video := youtube.Video{DurationSeconds: 601}
+	if err := (DownloadOptions{MaxDuration: 600}).checkDuration(video); !errors.Is(err, errors.DurationLimit) {
+		t.Errorf("longer video returned %v", err)
+	}
+	for _, limit := range []int{0, 601} {
+		if err := (DownloadOptions{MaxDuration: limit}).checkDuration(video); err != nil {
+			t.Errorf("limit %d returned %v", limit, err)
+		}
+	}
+}
+
 // TestMeter checks the reports of a download and the interval between them.
 func TestMeter(t *testing.T) {
 	var reports []Progress

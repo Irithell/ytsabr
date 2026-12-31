@@ -116,7 +116,7 @@ func newTrack(t Track) *track {
 // write appends content to the output.
 func (t *track) write(content []byte) error {
 	if _, err := t.Output.Write(content); err != nil {
-		return err
+		return errors.New(errors.FileIO, "%v", err)
 	}
 	t.Bytes += int64(len(content))
 	return nil
@@ -260,8 +260,8 @@ func (s *stream) body() message {
 }
 
 // request sends one streaming request and processes the response parts as they arrive.
-func (s *stream) request(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+func (s *stream) request(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	address, err := withNumber(s.Source.Address, s.number)
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *stream) request(ctx context.Context) error {
 	request.Header.Set("User-Agent", s.Client.UserAgent)
 	response, err := s.HTTP.Do(request)
 	if err != nil {
-		return err
+		return errors.Network(parent, err)
 	}
 	defer response.Body.Close()
 	if kind := response.Header.Get("Content-Type"); response.StatusCode != http.StatusOK || kind != "application/vnd.yt-ump" {
@@ -296,7 +296,7 @@ func (s *stream) request(ctx context.Context) error {
 			return nil
 		}
 		if err != nil {
-			return err
+			return errors.Network(parent, err)
 		}
 		received += len(payload)
 		if err := s.part(kind, payload, segments); err != nil {

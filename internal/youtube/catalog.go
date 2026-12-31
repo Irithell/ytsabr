@@ -14,6 +14,8 @@ const (
 	// Search filters of the web application.
 	videoFilter    = "EgIQAQ=="
 	playlistFilter = "EgIQAw=="
+	// maxEmptyPages ends a search in which consecutive pages have no accepted video.
+	maxEmptyPages = 5
 )
 
 // Playlist describes a playlist. Search results have no videos.
@@ -39,6 +41,8 @@ func VideoURL(id string) string { return origin + "/watch?v=" + id }
 func ParseTarget(target string) (videoID, playlistID string, err error) {
 	target = strings.TrimSpace(target)
 	switch {
+	case target == "":
+		return "", "", errors.New(errors.InvalidRequest, "target is empty")
 	case videoPattern.MatchString(target):
 		return target, "", nil
 	case playlistPattern.MatchString(target):
@@ -72,24 +76,31 @@ func ParseTarget(target string) (videoID, playlistID string, err error) {
 	return "", "", invalid
 }
 
-// SearchVideos returns the first videos of a search.
-func (a *API) SearchVideos(ctx context.Context, query string, limit int) ([]Video, error) {
-	videos := []Video{}
+// SearchVideos returns the first videos of a search that a function accepts.
+func (a *API) SearchVideos(ctx context.Context, query string, limit int, accept func(Video) bool) ([]Video, error) {
+	videos, empty := []Video{}, 0
 	err := a.pages(ctx, "search", map[string]any{"query": query, "params": videoFilter}, func(page any) bool {
+		before := len(videos)
 		for _, node := range collect(page, "videoRenderer") {
 			id, duration := text(dig(node, "videoId")), text(dig(node, "lengthText"))
 			if id == "" || len(videos) == limit {
 				continue
 			}
-			videos = append(videos, Video{
+			video := Video{
 				ID: id, URL: VideoURL(id), Title: text(dig(node, "title")), Author: text(dig(node, "ownerText")),
 				DurationSeconds: seconds(duration), Thumbnail: lastURL(dig(node, "thumbnail", "thumbnails")),
 				IsLive: duration == "" && slices.ContainsFunc(collect(node, "metadataBadgeRenderer"), func(badge any) bool {
 					return text(dig(badge, "style")) == "BADGE_STYLE_TYPE_LIVE_NOW"
 				}),
-			})
+			}
+			if accept(video) {
+				videos = append(videos, video)
+			}
 		}
-		return len(videos) < limit
+		if empty++; len(videos) > before {
+			empty = 0
+		}
+		return len(videos) < limit && empty < maxEmptyPages
 	})
 	return videos, err
 }
@@ -116,6 +127,9 @@ func playlistURL(id string) string { return origin + "/playlist?list=" + id }
 
 // ReadPlaylist returns a playlist with its first videos.
 func (a *API) ReadPlaylist(ctx context.Context, id string, limit int) (*Playlist, error) {
+	if id == "WL" || id == "LL" {
+		return nil, errors.New(errors.PlaylistUnavailable, "playlist %s is private to each account", id)
+	}
 	playlist := &Playlist{ID: id, URL: playlistURL(id), Videos: []Video{}}
 	var unavailable error
 	err := a.pages(ctx, "browse", map[string]any{"browseId": "VL" + id}, func(page any) bool {

@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -33,6 +35,7 @@ type request struct {
 	Query           string          `json:"query"`
 	Playlists       bool            `json:"playlists"`
 	Limit           *int            `json:"limit"`
+	MaxDuration     int             `json:"max_duration_seconds"`
 	AudioOnly       bool            `json:"audio_only"`
 	MaxHeight       *int            `json:"max_height"`
 	VideoCodecs     []string        `json:"video_codecs"`
@@ -61,11 +64,33 @@ type event struct {
 	Data   any             `json:"data"`
 }
 
+// readRequest decodes one line. A field that does not exist is an error, because ignoring it would hide a wrong name.
+// The identifier is returned with the error when it was read.
+func readRequest(line []byte) (r request, err error) {
+	if !json.Valid(line) {
+		return r, errors.New(errors.InvalidRequest, "request is not valid JSON")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	err = decoder.Decode(&r)
+	var mismatch *json.UnmarshalTypeError
+	switch {
+	case err == nil:
+		return r, nil
+	case stderrors.As(err, &mismatch) && mismatch.Field == "":
+		return r, errors.New(errors.InvalidRequest, "request is not a JSON object")
+	case stderrors.As(err, &mismatch):
+		return r, errors.New(errors.InvalidRequest, "field %s does not accept a value of type %s", mismatch.Field, mismatch.Value)
+	}
+	return r, errors.New(errors.InvalidRequest, "%s", strings.TrimPrefix(err.Error(), "json: "))
+}
+
 // options returns the options of one download of a request. Missing fields keep the defaults of the command line.
 func (r request) options(videoID string) engine.DownloadOptions {
 	o := defaults()
 	o.AudioOnly, o.VideoItag, o.AudioItag, o.Preferences.Language = r.AudioOnly, r.VideoItag, r.AudioItag, r.AudioLanguage
 	o.Subtitles.Languages, o.Subtitles.Automatic, o.Embed, o.Overwrite = r.Subtitles, r.AutoSubtitles, r.EmbedSubtitles, r.Overwrite
+	o.MaxDuration = r.MaxDuration
 	if r.report != nil {
 		o.Progress = func(progress engine.Progress) { r.report(videoID, progress) }
 	}
@@ -98,13 +123,18 @@ func handle(ctx context.Context, e *engine.Engine, r request) (any, error) {
 	if limit < 1 {
 		return nil, errors.New(errors.InvalidRequest, "limit is not positive")
 	}
+	if r.MaxDuration < 0 {
+		return nil, errors.New(errors.InvalidRequest, "max duration is negative")
+	}
 	switch r.Op {
+	case "":
+		return nil, errors.New(errors.InvalidRequest, "op is empty")
 	case "ping":
 		return map[string]bool{"pong": true}, nil
 	case "version":
 		return map[string]string{"version": version}, nil
 	case "search":
-		return search(ctx, e, r.Query, r.Playlists, limit)
+		return search(ctx, e, r.Query, r.Playlists, limit, r.MaxDuration)
 	case "playlist":
 		return playlist(ctx, e, r.Target, limit)
 	case "info":
@@ -131,7 +161,7 @@ func fetchFound(ctx context.Context, e *engine.Engine, r request) (any, error) {
 	if r.Limit != nil {
 		count = *r.Limit
 	}
-	videos, err := firstVideos(ctx, e, r.Query, count)
+	videos, err := firstVideos(ctx, e, r.Query, count, r.MaxDuration)
 	if err != nil {
 		return nil, err
 	}
@@ -246,13 +276,13 @@ func loop(e *engine.Engine, shutdown time.Duration, signals <-chan os.Signal, in
 	for running := true; running; {
 		select {
 		case line := <-lines:
-			var r request
-			switch err := json.Unmarshal(line, &r); {
+			r, err := readRequest(line)
+			switch {
 			case len(line) > maxLine:
 				reply(nil, answer(nil, errors.New(errors.InvalidRequest, "request is larger than %d bytes", maxLine)))
 				continue
 			case err != nil:
-				reply(r.ID, answer(nil, errors.New(errors.InvalidRequest, "%v", err)))
+				reply(r.ID, answer(nil, err))
 				continue
 			}
 			if r.Op == "cancel" {

@@ -52,7 +52,7 @@ func Mux(ctx context.Context, ffmpeg, output, extension string, video *Input, au
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case stderrors.Is(err, exec.ErrNotFound) || stderrors.Is(err, fs.ErrNotExist):
-		return errors.New(errors.DependencyMissing, "%v", err)
+		return errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
 	case err != nil:
 		return errors.New(errors.FFmpegFailed, "%v: %.300s", err, text)
 	}

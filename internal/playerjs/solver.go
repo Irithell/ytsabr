@@ -194,12 +194,15 @@ func (s *Solver) fetch(ctx context.Context, path string) (string, error) {
 	}
 	response, err := s.client.Do(request)
 	if err != nil {
-		return "", err
+		return "", errors.Network(ctx, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return "", errors.New(errors.RequestFailed, "player returned status %d", response.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
-	return string(data), err
+	if err != nil {
+		return "", errors.Network(ctx, err)
+	}
+	return string(data), nil
 }

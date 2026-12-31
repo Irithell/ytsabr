@@ -31,14 +31,14 @@ Requires Go 1.27 or later to build.
 | `doctor` | State of `ffmpeg`, the cache directory and the cookies |
 | `version` | Version and platform |
 
-A target is an identifier or an address. An address with a video and a playlist is the video. Flags go before targets, and `ytsabr <command> -h` lists them.
+A target is an identifier or an address. An address with a video and a playlist is the video. Flags go before or after targets, and `ytsabr <command> -h` lists them. Every value after `--` is a target.
 
 ```bash
 ./ytsabr download --max-height 2160 --video-codec av1,vp9 --audio-codec opus aqz-KE-bpKQ
 ./ytsabr download --audio-only --audio-language pt 0e3GPea1Tyg
 ./ytsabr download --subtitles en,fr --embed-subtitles --container mkv kXYiU_JCYtU
 ./ytsabr download --audio-only --search "linkin park numb"
-./ytsabr download --audio-only --search "linkin park" --limit 5
+./ytsabr download --audio-only --search "linkin park" --limit 5 --max-duration-seconds 600
 ./ytsabr download --audio-only --limit 20 "https://www.youtube.com/playlist?list=PL9LkJszkF_Z6bJ82689htd2wch-HVbzCO"
 ```
 
@@ -61,9 +61,10 @@ A target is an identifier or an address. An address with a video and a playlist 
 | `--name` | `{title} [{id}]` | File name with `{title}`, `{id}`, `{author}`, `{language}` and `{height}` |
 | `--overwrite` | off | Replace existing files |
 | `--search` | none | Also use the first videos found by a text, except live streams |
+| `--max-duration-seconds` | 0, no limit | Greatest video duration |
 | `--limit` | 100, 1 with `--search` | Videos read from each playlist, or found by the search |
 
-`subtitles` accepts the subtitle, output, search and limit flags. The standard dynamic range is preferred over HDR; an HDR format needs `--video-itag`. Files appear in the output directory only when they are complete.
+`subtitles` accepts the subtitle, output, search, duration and limit flags. `search` also accepts `--max-duration-seconds`: longer videos and live streams are left out of the results. In a download of a known video, a longer duration is the error `ERR_DURATION_LIMIT`. The standard dynamic range is preferred over HDR; an HDR format needs `--video-itag`. Files appear in the output directory only when they are complete.
 
 ### Interrupted downloads
 
@@ -120,14 +121,14 @@ One request per line, one answer per line in completion order. `id` is returned 
 | `op` | Fields |
 |---|---|
 | `info` | `target` |
-| `download` | `target` or `query`, `limit`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `progress` |
-| `subtitles` | `target` or `query`, `limit`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite` |
-| `search` | `query`, `playlists`, `limit` (10) |
+| `download` | `target` or `query`, `limit`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `max_duration_seconds`, `progress` |
+| `subtitles` | `target` or `query`, `limit`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite`, `max_duration_seconds` |
+| `search` | `query`, `playlists`, `limit` (10), `max_duration_seconds` |
 | `playlist` | `target`, `limit` (10) |
 | `cancel` | `request_id` |
 | `version`, `ping` | |
 
-Codecs and subtitles are JSON lists. `playlist` lists the videos of a playlist, and does not download them.
+A field that does not exist or has the wrong type is an error. A field of another `op` is ignored. Codecs and subtitles are JSON lists. `playlist` lists the videos of a playlist, and does not download them.
 
 `download` and `subtitles` accept one video in `target`, or a search text in `query`. Live streams are ignored in the search. Without `limit` they use the first video, and the answer is the same as with `target`. With `limit` they use the first videos, and `data` is a list with the `target`, `ok` and `data` or `error` of each one.
 
@@ -164,15 +165,18 @@ Several processes can share one cache directory.
 | Code | Cause |
 |---|---|
 | `ERR_INVALID_REQUEST`, `ERR_INVALID_CONFIG` | Invalid command, field, flag or environment variable |
-| `ERR_DEPENDENCY_MISSING` | `ffmpeg` was not found |
+| `ERR_DEPENDENCY_MISSING` | `ffmpeg` was not found. Checked before a download starts |
 | `ERR_COOKIES_INVALID` | Cookies file cannot be read or has no YouTube session |
 | `ERR_ACCOUNT_REJECTED` | YouTube refused the account for this video, or the cookies ended |
 | `ERR_LOGIN_REQUIRED` | YouTube blocked anonymous requests from this address |
 | `ERR_PRIVATE_VIDEO` | Video is private |
 | `ERR_SESSION_REJECTED` | YouTube requires attestation for every tried session |
 | `ERR_AGE_RESTRICTED` | Video requires an account with confirmed age |
-| `ERR_NOT_PLAYABLE`, `ERR_VIDEO_UNAVAILABLE`, `ERR_PLAYLIST_UNAVAILABLE` | YouTube refused the content, with its text |
+| `ERR_NOT_PLAYABLE`, `ERR_VIDEO_UNAVAILABLE` | YouTube refused the content, with its text |
+| `ERR_PLAYLIST_UNAVAILABLE` | YouTube refused the playlist, or it has no videos |
 | `ERR_LIVE_NOT_SUPPORTED` | Video is a live stream |
+| `ERR_DURATION_LIMIT` | Video is longer than `--max-duration-seconds` |
+| `ERR_NO_RESULTS` | Search for a download found no video, or none within the limits |
 | `ERR_FORMAT_NOT_FOUND`, `ERR_LANGUAGE_NOT_FOUND`, `ERR_SUBTITLE_NOT_FOUND` | Video does not offer the requested track |
 | `ERR_OUTPUT_EXISTS` | File exists and `--overwrite` is off |
 | `ERR_RATE_LIMITED` | YouTube returned status 429 |

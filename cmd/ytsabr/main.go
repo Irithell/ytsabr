@@ -41,7 +41,7 @@ COMMANDS:
     doctor                         Check ffmpeg, the cache directory and the cookies
     version                        Print the version
 
-Run ytsabr <command> -h for the flags of a command. Flags go before arguments.
+Run ytsabr <command> -h for the flags of a command.
 `
 
 // maxWidth is the greatest line length of a joined object in the pretty output.
@@ -139,17 +139,20 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 		}
 		flags.IntVar(&limit, "limit", 100, "videos read from each playlist, or found by --search (default 1)")
 		flags.StringVar(&query, "search", "", "also use the first videos found by this text")
+		flags.IntVar(&options.MaxDuration, "max-duration-seconds", 0, "greatest video duration, 0 for none")
 	case "search":
 		flags.BoolVar(&playlists, "playlists", false, "search playlists instead of videos")
 		flags.IntVar(&limit, "limit", 10, "number of results")
+		flags.IntVar(&options.MaxDuration, "max-duration-seconds", 0, "greatest video duration, 0 for none")
 	case "playlist":
 		flags.IntVar(&limit, "limit", 100, "number of videos")
 	case "info", "worker", "doctor", "version":
 	default:
 		err = errors.New(errors.InvalidRequest, "command %q is unknown", command)
 	}
+	var targets []string
 	if err == nil {
-		if err = flags.Parse(arguments); stderrors.Is(err, flag.ErrHelp) {
+		if targets, err = parse(flags, arguments); stderrors.Is(err, flag.ErrHelp) {
 			flags.SetOutput(help)
 			flags.Usage()
 			return true
@@ -164,10 +167,14 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 	switch {
 	case err != nil:
 		return finish(nil, err)
+	case len(targets) > 0 && (command == "worker" || command == "doctor" || command == "version"):
+		return finish(nil, errors.New(errors.InvalidRequest, "%s accepts no argument", command))
 	case command == "version":
 		return finish(map[string]string{"version": version, "platform": runtime.GOOS + "/" + runtime.GOARCH, "go": runtime.Version()}, nil)
 	case limit < 1:
 		return finish(nil, errors.New(errors.InvalidRequest, "limit is not positive"))
+	case options.MaxDuration < 0:
+		return finish(nil, errors.New(errors.InvalidRequest, "max duration is negative"))
 	}
 	e, err := engine.New(common)
 	if err != nil {
@@ -178,12 +185,11 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	targets := flags.Args()
 	switch command {
 	case "doctor":
 		return finish(doctor(ctx, common))
 	case "search":
-		return finish(search(ctx, e, strings.Join(targets, " "), playlists, limit))
+		return finish(search(ctx, e, strings.Join(targets, " "), playlists, limit, options.MaxDuration))
 	case "download", "subtitles":
 		if query != "" {
 			count := 1
@@ -192,7 +198,7 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 					count = limit
 				}
 			})
-			found, err := firstVideos(ctx, e, query, count)
+			found, err := firstVideos(ctx, e, query, count, options.MaxDuration)
 			if err != nil {
 				return finish(nil, err)
 			}
@@ -207,6 +213,30 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 		return finish(info(ctx, e, targets[0]))
 	}
 	return finish(playlist(ctx, e, targets[0], limit))
+}
+
+// parse reads flags before, between and after the arguments, and returns the arguments. Every value after -- is an argument.
+// A video identifier can start with a hyphen, so an unknown flag in that form is an argument too.
+func parse(flags *flag.FlagSet, arguments []string) ([]string, error) {
+	var values []string
+	for len(arguments) > 0 {
+		err := flags.Parse(arguments)
+		rest := flags.Args()
+		last := arguments[max(len(arguments)-len(rest)-1, 0)]
+		if err != nil {
+			videoID, _, _ := youtube.ParseTarget(last)
+			if !strings.HasPrefix(err.Error(), "flag provided but not defined") || videoID == "" || strings.HasPrefix(last, "--") {
+				return nil, err
+			}
+			values, arguments = append(values, last), rest
+			continue
+		}
+		if len(rest) == 0 || len(rest) < len(arguments) && last == "--" {
+			return append(values, rest...), nil
+		}
+		values, arguments = append(values, rest[0]), rest[1:]
+	}
+	return values, nil
 }
 
 // defaults returns the options of a download without flags.
@@ -288,32 +318,39 @@ func playlist(ctx context.Context, e *engine.Engine, target string, limit int) (
 	return e.API().ReadPlaylist(ctx, playlistID, limit)
 }
 
-// search finds videos or playlists.
-func search(ctx context.Context, e *engine.Engine, query string, playlists bool, limit int) (any, error) {
+// search finds videos or playlists. A duration limit in seconds excludes longer videos and live streams.
+func search(ctx context.Context, e *engine.Engine, query string, playlists bool, limit, maxDuration int) (any, error) {
 	switch {
 	case strings.TrimSpace(query) == "":
 		return nil, errors.New(errors.InvalidRequest, "search text is empty")
+	case playlists && maxDuration > 0:
+		return nil, errors.New(errors.InvalidRequest, "max duration is only for videos")
 	case playlists:
 		return e.API().SearchPlaylists(ctx, query, limit)
 	}
-	return e.API().SearchVideos(ctx, query, limit)
+	return e.API().SearchVideos(ctx, query, limit, func(video youtube.Video) bool { return withinDuration(video, maxDuration) })
 }
 
-// firstVideos returns up to count videos of a search, without live streams.
-func firstVideos(ctx context.Context, e *engine.Engine, query string, count int) ([]string, error) {
-	// The additional results replace live streams.
-	videos, err := e.API().SearchVideos(ctx, query, count+10)
+// withinDuration reports whether a video respects a duration limit in seconds. Zero is no limit.
+func withinDuration(video youtube.Video, limit int) bool {
+	return limit == 0 || video.DurationSeconds > 0 && video.DurationSeconds <= limit
+}
+
+// firstVideos returns up to count videos of a search, without live streams and videos over the duration limit.
+func firstVideos(ctx context.Context, e *engine.Engine, query string, count, maxDuration int) ([]string, error) {
+	if strings.TrimSpace(query) == "" {
+		return nil, errors.New(errors.InvalidRequest, "search text is empty")
+	}
+	videos, err := e.API().SearchVideos(ctx, query, count, func(video youtube.Video) bool { return !video.IsLive && withinDuration(video, maxDuration) })
 	if err != nil {
 		return nil, err
 	}
+	if len(videos) == 0 {
+		return nil, errors.New(errors.NoResults, "search found no matching video")
+	}
 	var found []string
 	for _, video := range videos {
-		if !video.IsLive && len(found) < count {
-			found = append(found, video.ID)
-		}
-	}
-	if len(found) == 0 {
-		return nil, errors.New(errors.VideoUnavailable, "search found no video")
+		found = append(found, video.ID)
 	}
 	return found, nil
 }
@@ -344,6 +381,12 @@ func batch(ctx context.Context, e *engine.Engine, command string, targets []stri
 			result.Target = target
 			write(output, result, pretty && !many)
 		case list != nil:
+			if len(list.Videos) == 0 {
+				success = false
+				result := answer(nil, errors.New(errors.PlaylistUnavailable, "playlist has no videos"))
+				result.Target = target
+				write(output, result, false)
+			}
 			for _, video := range list.Videos {
 				videos = append(videos, video.ID)
 			}
