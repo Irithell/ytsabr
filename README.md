@@ -38,6 +38,7 @@ A target is an identifier or an address. An address with a video and a playlist 
 ./ytsabr download --audio-only --audio-language pt 0e3GPea1Tyg
 ./ytsabr download --subtitles en,fr --embed-subtitles --container mkv kXYiU_JCYtU
 ./ytsabr download --audio-only --search "linkin park numb"
+./ytsabr download --audio-only --search "linkin park" --limit 5
 ./ytsabr download --audio-only --limit 20 "https://www.youtube.com/playlist?list=PL9LkJszkF_Z6bJ82689htd2wch-HVbzCO"
 ```
 
@@ -59,8 +60,8 @@ A target is an identifier or an address. An address with a video and a playlist 
 | `--output-dir` | `.` | Directory of the files |
 | `--name` | `{title} [{id}]` | File name with `{title}`, `{id}`, `{author}`, `{language}` and `{height}` |
 | `--overwrite` | off | Replace existing files |
-| `--search` | none | Also use the first video found by a text, except live streams |
-| `--limit` | 100 | Videos read from each playlist |
+| `--search` | none | Also use the first videos found by a text, except live streams |
+| `--limit` | 100, 1 with `--search` | Videos read from each playlist, or found by the search |
 
 `subtitles` accepts the subtitle, output, search and limit flags. The standard dynamic range is preferred over HDR; an HDR format needs `--video-itag`. Files appear in the output directory only when they are complete.
 
@@ -84,7 +85,7 @@ One video prints one JSON document. More targets, or a playlist, print one line 
 | `--concurrency` | `YTSABR_MAX_CONCURRENCY` | 4 simultaneous downloads |
 | `--timeout-ms` | `YTSABR_TIMEOUT_MS` | 1800000 per download, 0 for none |
 | `--shutdown-timeout-ms` | `YTSABR_SHUTDOWN_TIMEOUT_MS` | 10000 |
-| `--pretty` | | off |
+| `--pretty` | | off, one line per document |
 
 `HTTPS_PROXY` and `NO_PROXY` are accepted.
 
@@ -119,21 +120,23 @@ One request per line, one answer per line in completion order. `id` is returned 
 | `op` | Fields |
 |---|---|
 | `info` | `target` |
-| `download` | `target` or `query`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `progress` |
-| `subtitles` | `target` or `query`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite` |
+| `download` | `target` or `query`, `limit`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `progress` |
+| `subtitles` | `target` or `query`, `limit`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite` |
 | `search` | `query`, `playlists`, `limit` (10) |
 | `playlist` | `target`, `limit` (10) |
 | `cancel` | `request_id` |
 | `version`, `ping` | |
 
-Codecs and subtitles are JSON lists. `download` and `subtitles` accept one video, or use the first video found by `query`, except live streams; `playlist` lists the videos of a playlist.
+Codecs and subtitles are JSON lists. `playlist` lists the videos of a playlist, and does not download them.
+
+`download` and `subtitles` accept one video in `target`, or a search text in `query`. Live streams are ignored in the search. Without `limit` they use the first video, and the answer is the same as with `target`. With `limit` they use the first videos, and `data` is a list with the `target`, `ok` and `data` or `error` of each one.
 
 ### Progress
 
 A download with `"progress":true` also prints lines with an `event` field before its answer, at most every 500 ms:
 
 ```json
-{"id":1,"event":"progress","data":{"stage":"downloading","downloaded_bytes":4194304,"total_bytes":54324300}}
+{"id":1,"event":"progress","target":"jNQXAC9IVRw","data":{"stage":"downloading","downloaded_bytes":4194304,"total_bytes":54324300}}
 ```
 
 `stage` is `downloading` and then `joining`, while `ffmpeg` writes the final file. A waiting download prints no line. `downloaded_bytes` starts at the size of the kept content when a download continues, and returns to 0 only when it starts again. `total_bytes` is absent when YouTube does not announce the size.

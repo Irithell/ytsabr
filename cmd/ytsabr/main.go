@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -12,7 +13,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,6 +44,9 @@ COMMANDS:
 Run ytsabr <command> -h for the flags of a command. Flags go before arguments.
 `
 
+// maxWidth is the greatest line length of a joined object in the pretty output.
+const maxWidth = 180
+
 // response is the output of a command and of a worker request.
 type response struct {
 	ID     json.RawMessage `json:"id,omitempty"`
@@ -61,14 +64,52 @@ func answer(data any, err error) response {
 	return response{OK: true, Data: data}
 }
 
-// write encodes a value as one JSON document.
+// write encodes a value as one JSON document, in one line unless pretty is set.
 func write(w io.Writer, value any, pretty bool) error {
-	encoder := json.NewEncoder(w)
+	var document bytes.Buffer
+	encoder := json.NewEncoder(&document)
 	encoder.SetEscapeHTML(false)
 	if pretty {
 		encoder.SetIndent("", "  ")
 	}
-	return encoder.Encode(value)
+	if err := encoder.Encode(value); err != nil {
+		return err
+	}
+	text := document.String()
+	if pretty {
+		text = compact(text)
+	}
+	_, err := io.WriteString(w, text)
+	return err
+}
+
+// compact joins the lines of every innermost object and list of an indented document when they fit in maxWidth.
+func compact(document string) string {
+	var lines []string
+	open := -1
+	for line := range strings.SplitSeq(document, "\n") {
+		lines = append(lines, line)
+		content := strings.TrimLeft(line, " ")
+		switch {
+		case strings.HasSuffix(line, "{") || strings.HasSuffix(line, "["):
+			open = len(lines) - 1
+		case strings.HasPrefix(content, "}") || strings.HasPrefix(content, "]"):
+			if open >= 0 {
+				joined := lines[open]
+				for index, inner := range lines[open+1 : len(lines)-1] {
+					if index > 0 {
+						joined += " "
+					}
+					joined += strings.TrimLeft(inner, " ")
+				}
+				if joined += content; len(joined) <= maxWidth {
+					lines = append(lines[:open], joined)
+				}
+			}
+			open = -1
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // main runs the command and exits with status 1 after a failure.
@@ -96,8 +137,8 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 		} else {
 			bindSubtitles(flags, &options)
 		}
-		flags.IntVar(&limit, "limit", 100, "videos read from each playlist")
-		flags.StringVar(&query, "search", "", "also use the first video found by this text")
+		flags.IntVar(&limit, "limit", 100, "videos read from each playlist, or found by --search (default 1)")
+		flags.StringVar(&query, "search", "", "also use the first videos found by this text")
 	case "search":
 		flags.BoolVar(&playlists, "playlists", false, "search playlists instead of videos")
 		flags.IntVar(&limit, "limit", 10, "number of results")
@@ -145,11 +186,17 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 		return finish(search(ctx, e, strings.Join(targets, " "), playlists, limit))
 	case "download", "subtitles":
 		if query != "" {
-			videoID, err := firstVideo(ctx, e, query)
+			count := 1
+			flags.Visit(func(set *flag.Flag) {
+				if set.Name == "limit" {
+					count = limit
+				}
+			})
+			found, err := firstVideos(ctx, e, query, count)
 			if err != nil {
 				return finish(nil, err)
 			}
-			targets = append(targets, videoID)
+			targets = append(targets, found...)
 		}
 		return batch(ctx, e, command, targets, options, limit, common.Concurrency, output, common.Pretty)
 	}
@@ -252,17 +299,23 @@ func search(ctx context.Context, e *engine.Engine, query string, playlists bool,
 	return e.API().SearchVideos(ctx, query, limit)
 }
 
-// firstVideo returns the first video of a search that is not a live stream.
-func firstVideo(ctx context.Context, e *engine.Engine, query string) (string, error) {
-	videos, err := e.API().SearchVideos(ctx, query, 10)
+// firstVideos returns up to count videos of a search, without live streams.
+func firstVideos(ctx context.Context, e *engine.Engine, query string, count int) ([]string, error) {
+	// The additional results replace live streams.
+	videos, err := e.API().SearchVideos(ctx, query, count+10)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	index := slices.IndexFunc(videos, func(video youtube.Video) bool { return !video.IsLive })
-	if index < 0 {
-		return "", errors.New(errors.VideoUnavailable, "search found no video")
+	var found []string
+	for _, video := range videos {
+		if !video.IsLive && len(found) < count {
+			found = append(found, video.ID)
+		}
 	}
-	return videos[index].ID, nil
+	if len(found) == 0 {
+		return nil, errors.New(errors.VideoUnavailable, "search found no video")
+	}
+	return found, nil
 }
 
 // fetch downloads the files of one video.

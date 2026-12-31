@@ -138,6 +138,27 @@ func TestWorkerCancel(t *testing.T) {
 	}
 }
 
+// TestPretty checks that only short innermost values share a line and that the document stays the same.
+func TestPretty(t *testing.T) {
+	value := map[string]any{"empty": []int{}, "list": []map[string]any{{"a": "x, {", "b": 1}, {"a": strings.Repeat("y", maxWidth), "b": 2}}, "words": []string{"p", "q"}}
+	var plain, pretty bytes.Buffer
+	if write(&plain, value, false) != nil || write(&pretty, value, true) != nil {
+		t.Fatal("write failed")
+	}
+	var again bytes.Buffer
+	if err := json.Compact(&again, pretty.Bytes()); err != nil || again.String()+"\n" != plain.String() && again.String() != plain.String() {
+		t.Errorf("pretty output changed the document: %s, %v", again.String(), err)
+	}
+	for _, line := range []string{`    {"a": "x, {", "b": 1},`, `  "words": ["p", "q"]`, `      "b": 2`, `  "empty": [],`} {
+		if !strings.Contains(pretty.String(), line+"\n") {
+			t.Errorf("line %q is missing in %s", line, pretty.String())
+		}
+	}
+	if strings.Count(plain.String(), "\n") != 1 {
+		t.Errorf("default output has more than one line: %s", plain.String())
+	}
+}
+
 // TestRunInvalid checks the answer and the status of invalid commands.
 func TestRunInvalid(t *testing.T) {
 	t.Setenv("YTSABR_CACHE_DIR", t.TempDir())

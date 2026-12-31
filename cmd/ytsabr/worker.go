@@ -50,22 +50,25 @@ type request struct {
 	Overwrite       bool            `json:"overwrite"`
 	Progress        bool            `json:"progress"`
 	RequestID       json.RawMessage `json:"request_id"`
-	report          func(engine.Progress)
+	report          func(videoID string, progress engine.Progress)
 }
 
 // event is an output line of a request that is still running.
 type event struct {
-	ID    json.RawMessage `json:"id,omitempty"`
-	Event string          `json:"event"`
-	Data  any             `json:"data"`
+	ID     json.RawMessage `json:"id,omitempty"`
+	Event  string          `json:"event"`
+	Target string          `json:"target"`
+	Data   any             `json:"data"`
 }
 
-// options returns the download options of a request. Missing fields keep the defaults of the command line.
-func (r request) options() engine.DownloadOptions {
+// options returns the options of one download of a request. Missing fields keep the defaults of the command line.
+func (r request) options(videoID string) engine.DownloadOptions {
 	o := defaults()
 	o.AudioOnly, o.VideoItag, o.AudioItag, o.Preferences.Language = r.AudioOnly, r.VideoItag, r.AudioItag, r.AudioLanguage
 	o.Subtitles.Languages, o.Subtitles.Automatic, o.Embed, o.Overwrite = r.Subtitles, r.AutoSubtitles, r.EmbedSubtitles, r.Overwrite
-	o.Progress = r.report
+	if r.report != nil {
+		o.Progress = func(progress engine.Progress) { r.report(videoID, progress) }
+	}
 	if r.MaxHeight != nil {
 		o.MaxHeight = *r.MaxHeight
 	}
@@ -107,22 +110,45 @@ func handle(ctx context.Context, e *engine.Engine, r request) (any, error) {
 	case "info":
 		return info(ctx, e, r.Target)
 	case "download", "subtitles":
-		var videoID string
-		var err error
-		switch {
-		case r.Query == "":
-			videoID, err = videoTarget(r.Target)
-		case r.Target != "":
-			err = errors.New(errors.InvalidRequest, "target and query are exclusive")
-		default:
-			videoID, err = firstVideo(ctx, e, r.Query)
+		if r.Query != "" {
+			return fetchFound(ctx, e, r)
 		}
+		videoID, err := videoTarget(r.Target)
 		if err != nil {
 			return nil, err
 		}
-		return fetch(ctx, e, r.Op, videoID, r.options())
+		return fetch(ctx, e, r.Op, videoID, r.options(videoID))
 	}
 	return nil, errors.New(errors.InvalidRequest, "op %q is unknown", r.Op)
+}
+
+// fetchFound downloads the first video of a search, or a list with the first videos when the request has a limit.
+func fetchFound(ctx context.Context, e *engine.Engine, r request) (any, error) {
+	if r.Target != "" {
+		return nil, errors.New(errors.InvalidRequest, "target and query are exclusive")
+	}
+	count := 1
+	if r.Limit != nil {
+		count = *r.Limit
+	}
+	videos, err := firstVideos(ctx, e, r.Query, count)
+	if err != nil {
+		return nil, err
+	}
+	if r.Limit == nil {
+		return fetch(ctx, e, r.Op, videos[0], r.options(videos[0]))
+	}
+	results := make([]response, len(videos))
+	var group sync.WaitGroup
+	for index, videoID := range videos {
+		group.Go(func() {
+			results[index] = answer(fetch(ctx, e, r.Op, videoID, r.options(videoID)))
+			results[index].Target = videoID
+		})
+	}
+	group.Wait()
+	// A canceled request has one answer, not a list of canceled downloads.
+	return results, ctx.Err()
 }
 
 // requests holds the running and waiting requests of a worker.
@@ -234,7 +260,7 @@ func loop(e *engine.Engine, shutdown time.Duration, signals <-chan os.Signal, in
 				continue
 			}
 			if r.Progress {
-				r.report = func(progress engine.Progress) { send(event{r.ID, "progress", progress}) }
+				r.report = func(videoID string, progress engine.Progress) { send(event{r.ID, "progress", videoID, progress}) }
 			}
 			ctx, finish := active.start(ctx, &r)
 			group.Go(func() {
