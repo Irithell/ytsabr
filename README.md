@@ -28,7 +28,7 @@ Requires Go 1.27 or later to build.
 | `search <text>` | Videos, or playlists with `--playlists` |
 | `playlist <playlist>` | Playlist with its videos |
 | `worker` | Answers to JSON requests of the standard input |
-| `doctor` | State of `ffmpeg`, the cache directory and the cookies |
+| `doctor` | State of `ffmpeg`, the cache directory, the cookies and the clients |
 | `version` | Version and platform |
 
 A target is an identifier or an address. An address with a video and a playlist is the video. Flags go before or after targets, and `ytsabr <command> -h` lists them. Every value after `--` is a target.
@@ -146,6 +146,7 @@ One video prints one JSON document. More targets, or a playlist, print one line 
 | `--cookies` | `YTSABR_COOKIES_PATH` | none |
 | `--account` | `YTSABR_ACCOUNT` | `auto` |
 | `--cache-dir` | `YTSABR_CACHE_DIR` | `ytsabr` in the user cache directory |
+| `--clients-file` | `YTSABR_CLIENTS_PATH` | none, see [YouTube clients](#youtube-clients) |
 | `--ffmpeg` | `YTSABR_FFMPEG_PATH` | `ffmpeg` |
 | `--language`, `--region` | `YTSABR_LANGUAGE`, `YTSABR_REGION` | `en`, `US` |
 | `--concurrency` | `YTSABR_MAX_CONCURRENCY` | 4 simultaneous downloads |
@@ -162,11 +163,31 @@ One video prints one JSON document. More targets, or a playlist, print one line 
 
 | Policy | Use of the account |
 |---|---|
-| `auto` | After an anonymous failure that an account can solve: age restriction, private or restricted video, blocked address |
+| `auto` | After an anonymous failure that an account can solve: age restriction, private or restricted video, blocked address, refused client |
 | `always` | Every video. Searches and playlists stay anonymous |
 | `never` | None |
 
 `used_account` in the result reports the use. YouTube delays the media of videos with ads for the account, about 5 s in the measured songs. A plan without ads on that video has no delay. Frequent automated use can make YouTube restrict an account.
+
+## YouTube clients
+
+YouTube has no list of its clients, so the program describes the ones it uses in [clients.json](internal/youtube/clients.json):
+
+| Role | Use |
+|---|---|
+| `anonymous` | Videos without an account |
+| `account` | Videos with the account |
+| `catalog` | Searches, playlists and public numbers |
+
+`--clients-file` changes them without a new build. The file has the same format, and a missing field keeps its value. A new version needs one line:
+
+```json
+{"anonymous":{"version":"1.03"}}
+```
+
+Another client needs its `name`, `id`, `version`, `user_agent` and device fields. `player_script` is `true` for the web clients, and `context` adds any other field to the requests, such as `{"androidSdkVersion":32}`. `doctor` shows the clients in use.
+
+The file does not help with a change of the protocol, or with clients that require attestation. Use another `--cache-dir` to try an `anonymous` client, because a refused client discards the saved sessions.
 
 ## Worker
 

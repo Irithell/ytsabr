@@ -192,7 +192,7 @@ func run(command string, arguments []string, input io.Reader, output, messages i
 	defer stop()
 	switch command {
 	case "doctor":
-		return finish(doctor(ctx, common))
+		return finish(doctor(ctx, e, common))
 	case "search":
 		return finish(search(ctx, e, strings.Join(targets, " "), playlists, limit, options.MaxDuration))
 	case "download", "subtitles":
@@ -459,7 +459,7 @@ func batch(ctx context.Context, e *engine.Engine, command string, targets []stri
 }
 
 // doctor checks the local requirements. It sends no request.
-func doctor(ctx context.Context, c *config.Config) (any, error) {
+func doctor(ctx context.Context, e *engine.Engine, c *config.Config) (any, error) {
 	text, err := exec.CommandContext(ctx, c.FFmpeg, "-hide_banner", "-version").Output()
 	if err != nil {
 		return nil, errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
@@ -471,5 +471,5 @@ func doctor(ctx context.Context, c *config.Config) (any, error) {
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	return map[string]any{"ffmpeg": strings.TrimSpace(ffmpeg), "cache_dir": c.CacheDir, "cookies": c.Cookies != "" && c.Account != config.AccountNever, "account": c.Account}, nil
+	return map[string]any{"ffmpeg": strings.TrimSpace(ffmpeg), "cache_dir": c.CacheDir, "cookies": c.Cookies != "" && c.Account != config.AccountNever, "account": c.Account, "clients": e.API().Clients()}, nil
 }

@@ -55,13 +55,13 @@ func (f Format) capabilities() message {
 
 // Client identifies the YouTube application that requested the player response.
 type Client struct {
-	Name        int
-	Version     string
-	OSName      string
-	OSVersion   string
-	DeviceMake  string
-	DeviceModel string
-	UserAgent   string
+	ID          int    `json:"id"`
+	Version     string `json:"version"`
+	OSName      string `json:"os_name"`
+	OSVersion   string `json:"os_version"`
+	DeviceMake  string `json:"device_make"`
+	DeviceModel string `json:"device_model"`
+	UserAgent   string `json:"user_agent"`
 }
 
 // Track connects a format to the destination of its content.
@@ -259,7 +259,7 @@ func (s *stream) body() message {
 				bytes(6, message(nil).integer(1, start).integer(2, duration).integer(3, 1000)))
 		}
 	}
-	client := message(nil).text(12, s.Client.DeviceMake).text(13, s.Client.DeviceModel).integer(16, uint64(s.Client.Name)).
+	client := message(nil).text(12, s.Client.DeviceMake).text(13, s.Client.DeviceModel).integer(16, uint64(s.Client.ID)).
 		text(17, s.Client.Version).text(18, s.Client.OSName).text(19, s.Client.OSVersion)
 	streamer := message(nil).bytes(1, client)
 	if s.cookie != nil {

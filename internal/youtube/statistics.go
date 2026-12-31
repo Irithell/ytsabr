@@ -42,7 +42,7 @@ func count(value string) *int64 {
 
 // Statistics requests the page data of a video in English, because its numbers and dates are texts.
 func (a *API) Statistics(ctx context.Context, videoID string) (*Statistics, error) {
-	app := catalogApp
+	app := a.clients.Catalog
 	app.language = "en"
 	var page any
 	if err := a.post(ctx, app, Access{}, "next", map[string]any{"videoId": videoID, "contentCheckOk": true, "racyCheckOk": true}, &page); err != nil {

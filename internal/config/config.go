@@ -24,6 +24,7 @@ type Config struct {
 	Cookies     string
 	Account     string
 	CacheDir    string
+	Clients     string
 	FFmpeg      string
 	Language    string
 	Region      string
@@ -45,6 +46,7 @@ func Bind(flags *flag.FlagSet) (*Config, error) {
 	flags.StringVar(&c.Cookies, "cookies", os.Getenv("YTSABR_COOKIES_PATH"), "Netscape cookies.txt file of a YouTube account")
 	flags.StringVar(&c.Account, "account", env("YTSABR_ACCOUNT", AccountAuto), "use of the account: auto, always or never")
 	flags.StringVar(&c.CacheDir, "cache-dir", env("YTSABR_CACHE_DIR", filepath.Join(cache, "ytsabr")), "directory of saved sessions and player scripts")
+	flags.StringVar(&c.Clients, "clients-file", os.Getenv("YTSABR_CLIENTS_PATH"), "JSON file with changes of the YouTube clients")
 	flags.StringVar(&c.FFmpeg, "ffmpeg", env("YTSABR_FFMPEG_PATH", "ffmpeg"), "path of the ffmpeg binary")
 	flags.StringVar(&c.Language, "language", env("YTSABR_LANGUAGE", "en"), "language of titles and YouTube messages")
 	flags.StringVar(&c.Region, "region", env("YTSABR_REGION", "US"), "country of search results")

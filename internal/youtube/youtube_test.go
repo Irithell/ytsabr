@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,11 +70,46 @@ func TestAccount(t *testing.T) {
 
 // TestAccountHost checks that cookies never go to another host.
 func TestAccountHost(t *testing.T) {
-	api := New("en", "US", t.TempDir(), &Account{cookies: "secret"})
+	api := New(&Clients{}, "en", "US", t.TempDir(), &Account{cookies: "secret"})
 	for _, address := range []string{"https://example.com/", "http://www.youtube.com/", "https://www.youtube.com.example.com/"} {
 		if _, err := api.get(t.Context(), address, "", Access{Account: true}); !errors.Is(err, errors.ResponseInvalid) {
 			t.Errorf("get(%q) error = %v", address, err)
 		}
+	}
+}
+
+// TestLoadClients checks partial changes of the file and the errors of invalid ones.
+func TestLoadClients(t *testing.T) {
+	load := func(content string) (*Clients, error) {
+		path := filepath.Join(t.TempDir(), "clients.json")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadClients(path)
+	}
+	builtin, err := LoadClients("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := load(`{"anonymous":{"version":"9.9","context":{"androidSdkVersion":36}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Anonymous.Version != "9.9" || changed.Anonymous.Name != builtin.Anonymous.Name || changed.Account.Version != builtin.Account.Version {
+		t.Errorf("changed clients = %v", changed.Versions())
+	}
+	if client := changed.Anonymous.context("pt", "BR", "visitor"); client["androidSdkVersion"] != 36.0 || client["clientVersion"] != "9.9" || client["hl"] != "pt" || client["visitorData"] != "visitor" {
+		t.Errorf("context = %v", client)
+	}
+	for content, want := range map[string]string{
+		`{"other":{}}`: `unknown field "other"`, `{"anonymous":{"verson":"1"}}`: `unknown field "verson"`, `{"account":{"id":0}}`: "account has an empty", `{`: "clients file:",
+	} {
+		if _, err := load(content); !errors.Is(err, errors.InvalidConfig) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s returned %v", content, err)
+		}
+	}
+	if _, err := LoadClients("/none/clients.json"); !errors.Is(err, errors.InvalidConfig) {
+		t.Errorf("missing file returned %v", err)
 	}
 }
 

@@ -196,7 +196,7 @@ func (a *API) pages(ctx context.Context, endpoint string, body map[string]any, v
 	seen := map[string]bool{}
 	for {
 		var page any
-		if err := a.post(ctx, catalogApp, Access{}, endpoint, body, &page); err != nil {
+		if err := a.post(ctx, a.clients.Catalog, Access{}, endpoint, body, &page); err != nil {
 			return err
 		}
 		if !visit(page) {

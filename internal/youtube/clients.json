@@ -1,0 +1,17 @@
+{
+  "anonymous": {
+    "name": "VISIONOS", "id": 101, "version": "1.02", "platform": "MOBILE",
+    "os_name": "visionOS", "os_version": "26.5.23O471", "device_make": "Apple", "device_model": "RealityDevice17,1",
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+  },
+  "account": {
+    "name": "MWEB", "id": 2, "version": "2.20260205.04.01", "platform": "MOBILE", "player_script": true,
+    "os_name": "Android", "os_version": "15",
+    "user_agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+  },
+  "catalog": {
+    "name": "WEB", "id": 1, "version": "2.20261222.00.00", "platform": "DESKTOP",
+    "os_name": "Windows", "os_version": "10.0",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+  }
+}

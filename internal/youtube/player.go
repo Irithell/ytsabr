@@ -86,8 +86,10 @@ type Player struct {
 	Subtitles []Subtitle
 	Client    sabr.Client
 	source    sabr.Source
-	api       *API
-	access    Access
+	// script is set when the streaming address needs the player script.
+	script bool
+	api    *API
+	access Access
 }
 
 // playerResponse is the used part of the player response.
@@ -155,7 +157,7 @@ func (a *API) AccountAccess(ctx context.Context) (Access, error) {
 
 // newVisitor requests a visitor identifier, optionally for the account.
 func (a *API) newVisitor(ctx context.Context, access Access) (string, error) {
-	content, err := a.get(ctx, origin+"/sw.js_data", catalogApp.UserAgent, access)
+	content, err := a.get(ctx, origin+"/sw.js_data", a.clients.Catalog.UserAgent, access)
 	if err != nil {
 		return "", err
 	}
@@ -177,11 +179,13 @@ func (a *API) Player(ctx context.Context, access Access, videoID string) (*Playe
 
 // player requests playback data. A reload token comes from a media server that asked for new data.
 func (a *API) player(ctx context.Context, access Access, videoID, reload string) (*Player, error) {
-	app := anonymousApp
+	app := a.clients.Anonymous
+	if access.Account {
+		app = a.clients.Account
+	}
 	body := map[string]any{"videoId": videoID, "contentCheckOk": true, "racyCheckOk": true}
 	playback := map[string]any{}
-	if access.Account {
-		app = accountApp
+	if app.PlayerScript {
 		timestamp, err := a.solver.Timestamp(ctx)
 		if err != nil {
 			return nil, err
@@ -221,7 +225,7 @@ func (a *API) player(ctx context.Context, access Access, videoID, reload string)
 			DurationSeconds: details.Seconds, Thumbnail: lastURL(details.Thumbnail.Thumbnails), IsLive: details.IsLive, ViewCount: count(details.Views),
 		},
 		Details: Details{ChannelID: details.ChannelID, Description: details.Description, Keywords: append([]string{}, details.Keywords...)},
-		Formats: response.StreamingData.Formats, Client: app.Client, api: a, access: access,
+		Formats: response.StreamingData.Formats, Client: app.Client, script: app.PlayerScript, api: a, access: access,
 	}
 	for _, track := range response.Captions.Renderer.Tracks {
 		player.Subtitles = append(player.Subtitles, Subtitle{
@@ -243,7 +247,7 @@ func (p *Player) Source(ctx context.Context) (sabr.Source, error) {
 	if source.Address == "" || len(source.Config) == 0 {
 		return source, errors.New(errors.ResponseInvalid, "player response has no streaming address")
 	}
-	if !p.access.Account {
+	if !p.script {
 		return source, nil
 	}
 	address, err := p.api.solver.Rewrite(ctx, source.Address)

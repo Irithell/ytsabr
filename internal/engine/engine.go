@@ -44,15 +44,19 @@ func New(c *config.Config) (*Engine, error) {
 			return nil, err
 		}
 	}
-	api := youtube.New(c.Language, c.Region, c.CacheDir, account)
+	clients, err := youtube.LoadClients(c.Clients)
+	if err != nil {
+		return nil, err
+	}
+	api := youtube.New(clients, c.Language, c.Region, c.CacheDir, account)
 	return &Engine{config: c, api: api, sessions: sessions, slots: make(chan struct{}, c.Concurrency), visitor: api.NewVisitor, dual: youtube.HasIPv6()}, nil
 }
 
 // API returns the client used for searches and playlists.
 func (e *Engine) API() *youtube.API { return e.api }
 
-// accountErrors lists the anonymous failures that an account can solve.
-var accountErrors = []errors.Code{errors.AgeRestricted, errors.PrivateVideo, errors.LoginRequired, errors.SessionRejected, errors.NotPlayable}
+// accountErrors lists the anonymous failures that an account can solve. YouTube answers a retired client with a failed request.
+var accountErrors = []errors.Code{errors.AgeRestricted, errors.PrivateVideo, errors.LoginRequired, errors.SessionRejected, errors.NotPlayable, errors.RequestFailed}
 
 // withAccess runs an operation with anonymous sessions and, by policy, with the account.
 func (e *Engine) withAccess(ctx context.Context, operation func(youtube.Access) error) error {
