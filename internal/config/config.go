@@ -21,13 +21,15 @@ const (
 
 // Config holds the common options.
 type Config struct {
-	Cookies         string
-	Account         string
-	CacheDir        string
-	FFmpeg          string
-	Language        string
-	Region          string
-	Concurrency     int
+	Cookies     string
+	Account     string
+	CacheDir    string
+	FFmpeg      string
+	Language    string
+	Region      string
+	Concurrency int
+	// MaxMemory is the greatest size in MiB of a download kept in memory.
+	MaxMemory       int
 	Timeout         time.Duration
 	ShutdownTimeout time.Duration
 	Pretty          bool
@@ -53,6 +55,7 @@ func Bind(flags *flag.FlagSet) (*Config, error) {
 		set                   func(int)
 	}{
 		{"concurrency", "YTSABR_MAX_CONCURRENCY", "simultaneous downloads", 4, func(n int) { c.Concurrency = n }},
+		{"max-memory-mb", "YTSABR_MAX_MEMORY_MB", "greatest size of a download kept in memory", 64, func(n int) { c.MaxMemory = n }},
 		{"timeout-ms", "YTSABR_TIMEOUT_MS", "time limit of one download, 0 for none", 1800000, func(n int) { c.Timeout = time.Duration(n) * time.Millisecond }},
 		{"shutdown-timeout-ms", "YTSABR_SHUTDOWN_TIMEOUT_MS", "time for running worker requests after a stop signal", 10000, func(n int) { c.ShutdownTimeout = time.Duration(n) * time.Millisecond }},
 	}
@@ -93,6 +96,8 @@ func (c *Config) Validate() error {
 		return errors.New(errors.InvalidConfig, "account policy always has no cookies")
 	case c.Concurrency < 1:
 		return errors.New(errors.InvalidConfig, "concurrency is not positive")
+	case c.MaxMemory < 1:
+		return errors.New(errors.InvalidConfig, "memory limit is not positive")
 	case c.Timeout < 0 || c.ShutdownTimeout < 0:
 		return errors.New(errors.InvalidConfig, "time limit is negative")
 	case c.CacheDir == "" || c.FFmpeg == "" || c.Language == "" || c.Region == "":

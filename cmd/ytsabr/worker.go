@@ -51,8 +51,11 @@ type request struct {
 	OutputDirectory string          `json:"output_dir"`
 	Name            string          `json:"name"`
 	Overwrite       bool            `json:"overwrite"`
+	Reuse           bool            `json:"reuse"`
+	Inline          bool            `json:"inline"`
 	Progress        bool            `json:"progress"`
 	RequestID       json.RawMessage `json:"request_id"`
+	searchTime      time.Duration
 	report          func(videoID string, progress engine.Progress)
 }
 
@@ -90,7 +93,8 @@ func (r request) options(videoID string) engine.DownloadOptions {
 	o := defaults()
 	o.AudioOnly, o.VideoItag, o.AudioItag, o.Preferences.Language = r.AudioOnly, r.VideoItag, r.AudioItag, r.AudioLanguage
 	o.Subtitles.Languages, o.Subtitles.Automatic, o.Embed, o.Overwrite = r.Subtitles, r.AutoSubtitles, r.EmbedSubtitles, r.Overwrite
-	o.MaxDuration = r.MaxDuration
+	o.Reuse, o.InMemory = r.Reuse, r.Inline
+	o.MaxDuration, o.SearchTime = r.MaxDuration, r.searchTime
 	if r.report != nil {
 		o.Progress = func(progress engine.Progress) { r.report(videoID, progress) }
 	}
@@ -161,7 +165,9 @@ func fetchFound(ctx context.Context, e *engine.Engine, r request) (any, error) {
 	if r.Limit != nil {
 		count = *r.Limit
 	}
+	started := time.Now()
 	videos, err := firstVideos(ctx, e, r.Query, count, r.MaxDuration)
+	r.searchTime = time.Since(started)
 	if err != nil {
 		return nil, err
 	}

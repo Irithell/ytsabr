@@ -29,6 +29,7 @@ const (
 	LiveNotSupported    Code = "ERR_LIVE_NOT_SUPPORTED"
 	NoResults           Code = "ERR_NO_RESULTS"
 	DurationLimit       Code = "ERR_DURATION_LIMIT"
+	SizeLimit           Code = "ERR_SIZE_LIMIT"
 	PlaylistUnavailable Code = "ERR_PLAYLIST_UNAVAILABLE"
 	FormatNotFound      Code = "ERR_FORMAT_NOT_FOUND"
 	LanguageNotFound    Code = "ERR_LANGUAGE_NOT_FOUND"

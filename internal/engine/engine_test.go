@@ -234,6 +234,58 @@ func TestCheckDuration(t *testing.T) {
 	}
 }
 
+// TestTiming checks that the stages add up to the total.
+func TestTiming(t *testing.T) {
+	timing := Timing{Search: 300, Waiting: 5, Download: 700, Joining: 90}
+	timing.finish(1000 * time.Millisecond)
+	if want := (Timing{300, 5, 205, 700, 90, 1300}); timing != want {
+		t.Errorf("timing = %+v, want %+v", timing, want)
+	}
+}
+
+// TestOutput checks how a finished file is moved, returned from memory or replaced by an existing one.
+func TestOutput(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "song.m4a")
+	finish := func(options DownloadOptions, files *workspace, content string) File {
+		t.Helper()
+		defer files.close()
+		working, err := files.path("main")
+		if err == nil {
+			err = os.WriteFile(working, []byte(content), 0o644)
+		}
+		file := output{File{Path: path}, "main"}
+		if err == nil {
+			err = file.finish(options, files)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file.File
+	}
+	inMemory := DownloadOptions{InMemory: true}
+	if file := finish(inMemory, &workspace{inMemory: true}, "memory"); file.Name != "song.m4a" || file.Path != "" || string(file.Content) != "memory" || existing(path) {
+		t.Errorf("file in memory = %+v", file)
+	}
+	if err := (DownloadOptions{Reuse: true}).available(path); err != nil {
+		t.Errorf("missing file returned %v", err)
+	}
+	if file := finish(DownloadOptions{Reuse: true}, &workspace{directory: directory}, "first"); file.Reused || file.SizeBytes != 5 {
+		t.Errorf("first file = %+v", file)
+	}
+	if file := finish(DownloadOptions{Reuse: true}, &workspace{directory: directory}, "second"); !file.Reused || file.SizeBytes != 5 {
+		t.Errorf("existing file = %+v", file)
+	}
+	for options, exists := range map[*DownloadOptions]bool{{}: true, {Reuse: true}: false, {Overwrite: true}: false, {InMemory: true}: false} {
+		if err := options.available(path); errors.Is(err, errors.OutputExists) != exists {
+			t.Errorf("options %+v returned %v", *options, err)
+		}
+	}
+	if err := (DownloadOptions{Reuse: true}).available(directory); !errors.Is(err, errors.OutputExists) {
+		t.Errorf("directory returned %v", err)
+	}
+}
+
 // TestMeter checks the reports of a download and the interval between them.
 func TestMeter(t *testing.T) {
 	var reports []Progress

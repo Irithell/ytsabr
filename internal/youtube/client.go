@@ -34,7 +34,7 @@ var (
 		Name: 101, Version: "1.02", OSName: "visionOS", OSVersion: "26.5.23O471", DeviceMake: "Apple", DeviceModel: "RealityDevice17,1",
 		UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
 	}, "VISIONOS", "MOBILE"}
-	// accountApp accepts account cookies and has no pre-roll wait. Its addresses need the player script.
+	// accountApp accepts account cookies. Its addresses need the player script, and the server can delay videos with ads.
 	accountApp = application{sabr.Client{
 		Name: 2, Version: "2.20260205.04.01", OSName: "Android", OSVersion: "15",
 		UserAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",

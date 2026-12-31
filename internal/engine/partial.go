@@ -30,19 +30,20 @@ type savedTrack struct {
 
 // partial holds the tracks of a download, so that another session or a later operation continues them.
 type partial struct {
-	directory string
-	kept      string
-	tracks    map[string]*savedTrack
+	*workspace
+	// kept is the directory for a later operation. It is empty for tracks in memory.
+	kept   string
+	tracks map[string]*savedTrack
 }
 
 // openPartial moves the tracks kept by an earlier operation to a new directory, or creates it empty.
 // The move gives them to one operation only, also between processes.
 func openPartial(output, directory, videoID string, preferences media.Preferences) (*partial, error) {
 	key := sha256.Sum256(fmt.Appendf(nil, "%+v", preferences))
-	p := &partial{directory: directory, kept: filepath.Join(output, fmt.Sprintf("%spartial-%s-%x", workPrefix, videoID, key[:6])), tracks: map[string]*savedTrack{}}
+	p := &partial{workspace: &workspace{directory: directory}, kept: filepath.Join(output, fmt.Sprintf("%spartial-%s-%x", workPrefix, videoID, key[:6])), tracks: map[string]*savedTrack{}}
 	if os.Rename(p.kept, directory) == nil {
-		data, err := os.ReadFile(p.path("state.json"))
-		os.Remove(p.path("state.json"))
+		data, err := os.ReadFile(p.state())
+		os.Remove(p.state())
 		if err == nil && json.Unmarshal(data, &p.tracks) == nil && p.tracks != nil {
 			return p, nil
 		}
@@ -54,12 +55,16 @@ func openPartial(output, directory, videoID string, preferences media.Preference
 	return p, nil
 }
 
-// path returns the path of a file of the directory.
-func (p *partial) path(name string) string { return filepath.Join(p.directory, name) }
+// state returns the path of the saved positions.
+func (p *partial) state() string { return filepath.Join(p.directory, "state.json") }
 
 // open returns the file of a track at its last complete segment. A track of another format starts again.
 func (p *partial) open(name string, format sabr.Format) (*os.File, *sabr.State, error) {
-	file, err := os.OpenFile(p.path(name), os.O_RDWR|os.O_CREATE, 0o644)
+	path, err := p.path(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, nil, errors.New(errors.FileIO, "%v", err)
 	}
@@ -93,12 +98,12 @@ func (p *partial) discard() { clear(p.tracks) }
 
 // keep saves the tracks for a later operation. A failure only loses the saved content.
 func (p *partial) keep() {
-	if p.bytes() == 0 {
+	if p.kept == "" || p.bytes() == 0 {
 		return
 	}
 	data, err := json.Marshal(p.tracks)
 	if err == nil {
-		err = os.WriteFile(p.path("state.json"), data, 0o644)
+		err = os.WriteFile(p.state(), data, 0o644)
 	}
 	if err == nil && os.RemoveAll(p.kept) == nil {
 		os.Rename(p.directory, p.kept)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"ytsabr/internal/errors"
 	"ytsabr/internal/media"
@@ -24,8 +25,14 @@ type DownloadOptions struct {
 	Directory string
 	Name      string
 	Overwrite bool
+	// Reuse returns files that already exist instead of an error. Their content is not checked.
+	Reuse bool
+	// InMemory returns the content of the files and writes nothing to the directory.
+	InMemory bool
 	// MaxDuration is the greatest accepted duration in seconds, or zero for none.
 	MaxDuration int
+	// SearchTime is the time that finding the video took. It is part of the timing of the result.
+	SearchTime time.Duration
 	// Progress receives the state of the download, in order and before the result. It is optional.
 	Progress func(Progress)
 }
@@ -41,6 +48,17 @@ func (o DownloadOptions) Validate() error {
 	if o.Embed && (o.AudioOnly || len(o.Subtitles.Languages) == 0) {
 		return errors.New(errors.InvalidRequest, "embedded subtitles need a video and a subtitle language")
 	}
+	return o.validateOutput()
+}
+
+// validateOutput checks the name and the options of the files.
+func (o DownloadOptions) validateOutput() error {
+	switch {
+	case o.Overwrite && o.Reuse:
+		return errors.New(errors.InvalidRequest, "overwrite and reuse are exclusive")
+	case o.InMemory && (o.Overwrite || o.Reuse):
+		return errors.New(errors.InvalidRequest, "overwrite and reuse are only for files on disk")
+	}
 	return media.ValidateName(o.Name)
 }
 
@@ -52,12 +70,15 @@ func (o DownloadOptions) checkDuration(video youtube.Video) error {
 	return nil
 }
 
-// File is one written file.
+// File is one finished file. A file on disk has a path, and a file in memory has a name and its content, which is Base64 in JSON.
 type File struct {
 	Type      string `json:"type"`
-	Path      string `json:"path"`
+	Path      string `json:"path,omitempty"`
+	Name      string `json:"name,omitempty"`
 	SizeBytes int64  `json:"size_bytes"`
 	Language  string `json:"language,omitempty"`
+	Reused    bool   `json:"reused,omitempty"`
+	Content   []byte `json:"content,omitempty"`
 }
 
 // Download is the result of a download.
@@ -66,6 +87,8 @@ type Download struct {
 	Files       []File        `json:"files"`
 	Formats     []FormatInfo  `json:"formats"`
 	UsedAccount bool          `json:"used_account"`
+	// Timing is absent for subtitles without a download.
+	Timing *Timing `json:"timing,omitempty"`
 }
 
 // Download writes the selected tracks of a video. Files appear in the directory only when they are complete.
@@ -78,34 +101,41 @@ func (e *Engine) Download(ctx context.Context, videoID string, options DownloadO
 	if _, err := exec.LookPath(e.config.FFmpeg); err != nil {
 		return nil, errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
 	}
+	started, timing := time.Now(), &Timing{Search: options.SearchTime.Milliseconds()}
 	select {
 	case e.slots <- struct{}{}:
 		defer func() { <-e.slots }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	timing.Waiting = time.Since(started).Milliseconds()
 	if e.config.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, e.config.Timeout)
 		defer cancel()
 	}
-	if err := os.MkdirAll(options.Directory, 0o755); err != nil {
-		return nil, errors.New(errors.FileIO, "%v", err)
-	}
-	work, err := os.MkdirTemp(options.Directory, workPrefix+"*")
-	if err != nil {
-		return nil, errors.New(errors.FileIO, "%v", err)
-	}
-	defer os.RemoveAll(work)
-	removeAbandoned(options.Directory)
-	tracks, err := openPartial(options.Directory, filepath.Join(work, "tracks"), videoID, options.Preferences)
-	if err != nil {
-		return nil, err
+	files := &workspace{inMemory: options.InMemory}
+	defer files.close()
+	tracks := &partial{workspace: files, tracks: map[string]*savedTrack{}}
+	if !options.InMemory {
+		if err := os.MkdirAll(options.Directory, 0o755); err != nil {
+			return nil, errors.New(errors.FileIO, "%v", err)
+		}
+		work, err := os.MkdirTemp(options.Directory, workPrefix+"*")
+		if err != nil {
+			return nil, errors.New(errors.FileIO, "%v", err)
+		}
+		defer os.RemoveAll(work)
+		files.directory = work
+		removeAbandoned(options.Directory)
+		if tracks, err = openPartial(options.Directory, filepath.Join(work, "tracks"), videoID, options.Preferences); err != nil {
+			return nil, err
+		}
 	}
 	var result *Download
-	err = e.withAccess(ctx, func(access youtube.Access) error {
+	err := e.withAccess(ctx, func(access youtube.Access) error {
 		var err error
-		result, err = e.download(ctx, access, videoID, options, work, tracks)
+		result, err = e.download(ctx, access, videoID, options, files, tracks, timing)
 		return err
 	})
 	if err != nil {
@@ -114,6 +144,8 @@ func (e *Engine) Download(ctx context.Context, videoID string, options DownloadO
 		}
 		return nil, err
 	}
+	timing.finish(time.Since(started))
+	result.Timing = timing
 	return result, nil
 }
 
@@ -122,14 +154,16 @@ func (e *Engine) SubtitleFiles(ctx context.Context, videoID string, options Down
 	if err := options.Subtitles.Validate(); err != nil {
 		return nil, err
 	}
-	if err := media.ValidateName(options.Name); err != nil {
+	if err := options.validateOutput(); err != nil {
 		return nil, err
 	}
 	if len(options.Subtitles.Languages) == 0 {
 		return nil, errors.New(errors.InvalidRequest, "subtitle language is empty")
 	}
-	if err := os.MkdirAll(options.Directory, 0o755); err != nil {
-		return nil, errors.New(errors.FileIO, "%v", err)
+	if !options.InMemory {
+		if err := os.MkdirAll(options.Directory, 0o755); err != nil {
+			return nil, errors.New(errors.FileIO, "%v", err)
+		}
 	}
 	var result *Download
 	err := e.withAccess(ctx, func(access youtube.Access) error {
@@ -146,22 +180,32 @@ func (e *Engine) SubtitleFiles(ctx context.Context, videoID string, options Down
 		}
 		base := filepath.Join(options.Directory, media.FileName(options.Name, player.Video, nil))
 		result = &Download{Video: player.Video, Files: []File{}, Formats: []FormatInfo{}, UsedAccount: access.Account}
-		paths := make([]string, len(tracks))
+		files := make([]File, len(tracks))
 		for index, track := range tracks {
-			paths[index] = base + "." + track.Language + "." + options.Subtitles.Format
+			files[index] = File{Type: "subtitle", Path: base + "." + track.Language + "." + options.Subtitles.Format, Language: track.Language}
+			if err := options.available(files[index].Path); err != nil {
+				return err
+			}
 		}
-		if err := options.available(paths...); err != nil {
-			return err
-		}
-		for index, track := range tracks {
-			content, err := player.ReadSubtitle(ctx, track, options.Subtitles.Format)
+		for index, file := range files {
+			if options.reuses(file.Path) {
+				if err := file.reuse(); err != nil {
+					return err
+				}
+				result.Files = append(result.Files, file)
+				continue
+			}
+			content, err := player.ReadSubtitle(ctx, tracks[index], options.Subtitles.Format)
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(paths[index], content, 0o644); err != nil {
+			file.SizeBytes = int64(len(content))
+			if options.InMemory {
+				file.Name, file.Path, file.Content = filepath.Base(file.Path), "", content
+			} else if err := os.WriteFile(file.Path, content, 0o644); err != nil {
 				return errors.New(errors.FileIO, "%v", err)
 			}
-			result.Files = append(result.Files, File{Type: "subtitle", Path: paths[index], SizeBytes: int64(len(content)), Language: track.Language})
+			result.Files = append(result.Files, file)
 		}
 		return nil
 	})
@@ -172,25 +216,66 @@ func (e *Engine) SubtitleFiles(ctx context.Context, videoID string, options Down
 }
 
 // available reports an error when a file exists and must not be replaced.
-func (o DownloadOptions) available(paths ...string) error {
-	for _, path := range paths {
-		if _, err := os.Lstat(path); err == nil && !o.Overwrite {
-			return errors.New(errors.OutputExists, "%s exists", path)
-		} else if err != nil && !stderrors.Is(err, fs.ErrNotExist) {
-			return errors.New(errors.FileIO, "%v", err)
-		}
+func (o DownloadOptions) available(path string) error {
+	if o.InMemory || o.reuses(path) {
+		return nil
+	}
+	if _, err := os.Lstat(path); err == nil && !o.Overwrite {
+		return errors.New(errors.OutputExists, "%s exists", path)
+	} else if err != nil && !stderrors.Is(err, fs.ErrNotExist) {
+		return errors.New(errors.FileIO, "%v", err)
 	}
 	return nil
 }
 
-// output is a finished file in the work directory and its final path.
+// reuses reports whether a file that exists is part of the result.
+func (o DownloadOptions) reuses(path string) bool { return o.Reuse && existing(path) }
+
+// reuse describes a file that exists.
+func (f *File) reuse() error {
+	info, err := os.Stat(f.Path)
+	if err != nil {
+		return errors.New(errors.FileIO, "%v", err)
+	}
+	f.SizeBytes, f.Reused = info.Size(), true
+	return nil
+}
+
+// output is a file of the result and the name of its working file.
 type output struct {
 	File
 	work string
 }
 
-// download runs one attempt: every input is written to the work directory and then moved. The tracks continue the earlier attempts.
-func (e *Engine) download(ctx context.Context, access youtube.Access, videoID string, options DownloadOptions, work string, tracks *partial) (*Download, error) {
+// finish moves a working file to its path, or reads it when the result is in memory.
+func (o *output) finish(options DownloadOptions, files *workspace) error {
+	if options.reuses(o.Path) {
+		return o.reuse()
+	}
+	path, err := files.path(o.work)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return errors.New(errors.FileIO, "%v", err)
+	}
+	o.SizeBytes = info.Size()
+	if options.InMemory {
+		o.Name, o.Path = filepath.Base(o.Path), ""
+		o.Content, err = os.ReadFile(path)
+		files.remove(o.work)
+	} else {
+		err = os.Rename(path, o.Path)
+	}
+	if err != nil {
+		return errors.New(errors.FileIO, "%v", err)
+	}
+	return nil
+}
+
+// download runs one attempt: every input is a working file until the result is complete. The tracks continue the earlier attempts.
+func (e *Engine) download(ctx context.Context, access youtube.Access, videoID string, options DownloadOptions, files *workspace, tracks *partial, timing *Timing) (*Download, error) {
 	player, err := e.api.Player(ctx, access, videoID)
 	if err != nil {
 		return nil, err
@@ -215,19 +300,15 @@ func (e *Engine) download(ctx context.Context, access youtube.Access, videoID st
 	if selection.Video == nil {
 		kind = "audio"
 	}
-	main := output{File{Type: kind, Path: base + "." + selection.Extension, Language: language}, filepath.Join(work, "main")}
-	outputs := []output{main}
+	outputs := []output{{File{Type: kind, Path: base + "." + selection.Extension, Language: language}, "main"}}
 	var embedded []media.Input
 	format := options.Subtitles.Format
 	if options.Embed {
 		format = "vtt"
 	}
 	for _, track := range subtitles {
-		file := output{File{Type: "subtitle", Path: base + "." + track.Language + "." + format, Language: track.Language}, filepath.Join(work, track.Language+"."+format)}
 		if !options.Embed {
-			outputs = append(outputs, file)
-		} else {
-			embedded = append(embedded, media.Input{Path: file.work, Language: track.Language})
+			outputs = append(outputs, output{File{Type: "subtitle", Path: base + "." + track.Language + "." + format, Language: track.Language}, track.Language + "." + format})
 		}
 	}
 	for _, file := range outputs {
@@ -235,51 +316,90 @@ func (e *Engine) download(ctx context.Context, access youtube.Access, videoID st
 			return nil, err
 		}
 	}
-	for _, track := range subtitles {
+	reused := options.reuses(outputs[0].Path)
+	for index, track := range subtitles {
+		if options.Embed && reused || !options.Embed && options.reuses(outputs[index+1].Path) {
+			continue
+		}
+		path, err := files.path(track.Language + "." + format)
+		if err != nil {
+			return nil, err
+		}
 		content, err := player.ReadSubtitle(ctx, track, format)
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(filepath.Join(work, track.Language+"."+format), content, 0o644); err != nil {
+		if err := os.WriteFile(path, content, 0o644); err != nil {
 			return nil, errors.New(errors.FileIO, "%v", err)
 		}
-	}
-	sizes := []int64{selection.Audio.ContentLength}
-	if selection.Video != nil {
-		sizes = append(sizes, selection.Video.ContentLength)
-	}
-	progress := newMeter(options.Progress, sizes...)
-	if err := e.stream(ctx, player, selection, tracks, progress); err != nil {
-		return nil, err
-	}
-	var video *media.Input
-	if selection.Video != nil {
-		video = &media.Input{Path: tracks.path("video")}
-	}
-	progress.join()
-	if err := media.Mux(ctx, e.config.FFmpeg, main.work, selection.Extension, video, media.Input{Path: tracks.path("audio"), Language: language}, embedded); err != nil {
-		if errors.Is(err, errors.FFmpegFailed) {
-			tracks.discard()
+		if options.Embed {
+			embedded = append(embedded, media.Input{Path: path, Language: track.Language})
 		}
-		return nil, err
 	}
-	result := &Download{Video: player.Video, UsedAccount: access.Account}
-	if selection.Video != nil {
-		result.Formats = append(result.Formats, describe(*selection.Video))
+	result := &Download{Video: player.Video, Formats: []FormatInfo{}, UsedAccount: access.Account}
+	joining := time.Now()
+	if !reused {
+		if joining, err = e.build(ctx, player, selection, options, files, tracks, embedded, timing); err != nil {
+			return nil, err
+		}
+		if selection.Video != nil {
+			result.Formats = append(result.Formats, describe(*selection.Video))
+		}
+		result.Formats = append(result.Formats, describe(selection.Audio))
 	}
-	result.Formats = append(result.Formats, describe(selection.Audio))
 	for _, file := range outputs {
-		info, err := os.Stat(file.work)
-		if err == nil {
-			file.SizeBytes = info.Size()
-			err = os.Rename(file.work, file.Path)
-		}
-		if err != nil {
-			return nil, errors.New(errors.FileIO, "%v", err)
+		if err := file.finish(options, files); err != nil {
+			return nil, err
 		}
 		result.Files = append(result.Files, file.File)
 	}
+	timing.Joining = time.Since(joining).Milliseconds()
 	return result, nil
+}
+
+// build downloads the tracks and joins them in the main working file. It returns the time at which the joining started.
+func (e *Engine) build(ctx context.Context, player *youtube.Player, selection *media.Selection, options DownloadOptions, files *workspace, tracks *partial, subtitles []media.Input, timing *Timing) (time.Time, error) {
+	names, sizes := []string{"audio"}, []int64{selection.Audio.ContentLength}
+	if selection.Video != nil {
+		names, sizes = append(names, "video"), append(sizes, selection.Video.ContentLength)
+	}
+	progress := newMeter(options.Progress, sizes...)
+	if limit := int64(e.config.MaxMemory) << 20; options.InMemory && progress.TotalBytes > limit {
+		return time.Time{}, errors.New(errors.SizeLimit, "download has %d bytes, above the memory limit of %d", progress.TotalBytes, limit)
+	}
+	streaming := time.Now()
+	err := e.stream(ctx, player, selection, tracks, progress)
+	timing.Download += time.Since(streaming).Milliseconds()
+	if err != nil {
+		return time.Time{}, err
+	}
+	joining := time.Now()
+	inputs := make([]media.Input, len(names))
+	for index, name := range names {
+		if inputs[index].Path, err = tracks.path(name); err != nil {
+			return time.Time{}, err
+		}
+	}
+	inputs[0].Language, _ = selection.Audio.Language()
+	var video *media.Input
+	if selection.Video != nil {
+		video = &inputs[1]
+	}
+	path, err := files.path("main")
+	if err != nil {
+		return time.Time{}, err
+	}
+	progress.join()
+	if err := media.Mux(ctx, e.config.FFmpeg, path, selection.Extension, video, inputs[0], subtitles); err != nil {
+		if errors.Is(err, errors.FFmpegFailed) {
+			tracks.discard()
+		}
+		return time.Time{}, err
+	}
+	for _, name := range names {
+		tracks.remove(name)
+	}
+	return joining, nil
 }
 
 // stream downloads the selected tracks from their last complete segments and checks their sizes.

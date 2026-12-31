@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 // newEngine returns an engine that uses a temporary directory. The tests send no request to YouTube.
 func newEngine(t *testing.T) *engine.Engine {
 	t.Helper()
-	e, err := engine.New(&config.Config{Account: "auto", CacheDir: t.TempDir(), FFmpeg: "ffmpeg", Language: "en", Region: "US", Concurrency: 1})
+	e, err := engine.New(&config.Config{Account: "auto", CacheDir: t.TempDir(), FFmpeg: "ffmpeg", Language: "en", Region: "US", Concurrency: 1, MaxMemory: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +161,19 @@ func TestPretty(t *testing.T) {
 	}
 }
 
+// TestStdoutInvalid checks that an invalid request writes its answer apart from the file.
+func TestStdoutInvalid(t *testing.T) {
+	t.Setenv("YTSABR_CACHE_DIR", t.TempDir())
+	for _, arguments := range [][]string{
+		{"--stdout"}, {"--stdout", "jNQXAC9IVRw", "kXYiU_JCYtU"}, {"--stdout", "--reuse", "jNQXAC9IVRw"}, {"--stdout", "--subtitles", "en", "jNQXAC9IVRw"}, {"--stdout", "--limit", "a"},
+	} {
+		var output, messages bytes.Buffer
+		if run("download", arguments, nil, &output, &messages) || output.Len() > 0 || !strings.Contains(messages.String(), "ERR_INVALID_REQUEST") {
+			t.Errorf("%v wrote %q and %q", arguments, output.String(), messages.String())
+		}
+	}
+}
+
 // TestParse checks flags after arguments and identifiers that start with a hyphen.
 func TestParse(t *testing.T) {
 	for line, want := range map[string]string{
@@ -223,6 +236,7 @@ func TestRunInvalid(t *testing.T) {
 	for _, arguments := range [][]string{
 		{"other"}, {"info"}, {"info", "a", "b"}, {"download"}, {"download", "--container", "avi", "jNQXAC9IVRw"}, {"download", "--name", "{x}", "jNQXAC9IVRw"},
 		{"download", "--embed-subtitles", "jNQXAC9IVRw"}, {"search", "--limit", "0", "a"}, {"info", "--missing"}, {"info", "--account", "always", "jNQXAC9IVRw"},
+		{"download", "--overwrite", "--reuse", "jNQXAC9IVRw"}, {"download", "--max-memory-mb", "0", "jNQXAC9IVRw"},
 		{"doctor", "a"}, {"info", ""}, {"search", "--max-duration-seconds", "-1", "a"}, {"search", "--playlists", "--max-duration-seconds", "9", "a"},
 	} {
 		var output bytes.Buffer

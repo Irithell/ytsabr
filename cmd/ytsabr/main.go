@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"ytsabr/internal/config"
 	"ytsabr/internal/engine"
@@ -67,19 +68,19 @@ func answer(data any, err error) response {
 // write encodes a value as one JSON document, in one line unless pretty is set.
 func write(w io.Writer, value any, pretty bool) error {
 	var document bytes.Buffer
-	encoder := json.NewEncoder(&document)
+	destination := w
+	if pretty {
+		destination = &document
+	}
+	encoder := json.NewEncoder(destination)
 	encoder.SetEscapeHTML(false)
 	if pretty {
 		encoder.SetIndent("", "  ")
 	}
-	if err := encoder.Encode(value); err != nil {
+	if err := encoder.Encode(value); err != nil || !pretty {
 		return err
 	}
-	text := document.String()
-	if pretty {
-		text = compact(text)
-	}
-	_, err := io.WriteString(w, text)
+	_, err := io.WriteString(w, compact(document.String()))
 	return err
 }
 
@@ -124,7 +125,7 @@ func main() {
 }
 
 // run parses the flags of a command, runs it and prints the result. It reports success.
-func run(command string, arguments []string, input io.Reader, output, help io.Writer) bool {
+func run(command string, arguments []string, input io.Reader, output, messages io.Writer) bool {
 	flags := flag.NewFlagSet("ytsabr "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	common, err := config.Bind(flags)
@@ -153,12 +154,16 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 	var targets []string
 	if err == nil {
 		if targets, err = parse(flags, arguments); stderrors.Is(err, flag.ErrHelp) {
-			flags.SetOutput(help)
+			flags.SetOutput(messages)
 			flags.Usage()
 			return true
 		} else if err != nil {
 			err = errors.New(errors.InvalidRequest, "%v", err)
 		}
+	}
+	content := output
+	if options.InMemory {
+		output = messages
 	}
 	finish := func(data any, err error) bool {
 		result := answer(data, err)
@@ -198,11 +203,16 @@ func run(command string, arguments []string, input io.Reader, output, help io.Wr
 					count = limit
 				}
 			})
+			started := time.Now()
 			found, err := firstVideos(ctx, e, query, count, options.MaxDuration)
+			options.SearchTime = time.Since(started)
 			if err != nil {
 				return finish(nil, err)
 			}
 			targets = append(targets, found...)
+		}
+		if options.InMemory {
+			return finish(stream(ctx, e, targets, options, content))
 		}
 		return batch(ctx, e, command, targets, options, limit, common.Concurrency, output, common.Pretty)
 	}
@@ -256,11 +266,13 @@ func bindSubtitles(flags *flag.FlagSet, o *engine.DownloadOptions) {
 	flags.StringVar(&o.Directory, "output-dir", o.Directory, "directory of the files")
 	flags.StringVar(&o.Name, "name", o.Name, "file name with {title}, {id}, {author}, {language} and {height}")
 	flags.BoolVar(&o.Overwrite, "overwrite", false, "replace existing files")
+	flags.BoolVar(&o.Reuse, "reuse", false, "return existing files instead of an error, without checking their content")
 }
 
 // bindDownload registers the flags of a download.
 func bindDownload(flags *flag.FlagSet, o *engine.DownloadOptions) {
 	bindSubtitles(flags, o)
+	flags.BoolVar(&o.InMemory, "stdout", false, "write the file of one video to the standard output, and the JSON to the standard error")
 	flags.BoolVar(&o.Embed, "embed-subtitles", false, "store the subtitles inside the video")
 	flags.BoolVar(&o.AudioOnly, "audio-only", false, "download only the audio")
 	flags.IntVar(&o.MaxHeight, "max-height", o.MaxHeight, "greatest video height")
@@ -353,6 +365,29 @@ func firstVideos(ctx context.Context, e *engine.Engine, query string, count, max
 		found = append(found, video.ID)
 	}
 	return found, nil
+}
+
+// stream writes the file of one video to an output and returns its description.
+func stream(ctx context.Context, e *engine.Engine, targets []string, options engine.DownloadOptions, output io.Writer) (any, error) {
+	if len(targets) != 1 {
+		return nil, errors.New(errors.InvalidRequest, "stdout needs one video")
+	}
+	if len(options.Subtitles.Languages) > 0 && !options.Embed {
+		return nil, errors.New(errors.InvalidRequest, "stdout accepts only embedded subtitles")
+	}
+	videoID, err := videoTarget(targets[0])
+	if err != nil {
+		return nil, err
+	}
+	result, err := e.Download(ctx, videoID, options)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := output.Write(result.Files[0].Content); err != nil {
+		return nil, errors.New(errors.FileIO, "standard output: %v", err)
+	}
+	result.Files[0].Content = nil
+	return result, nil
 }
 
 // fetch downloads the files of one video.

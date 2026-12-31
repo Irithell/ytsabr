@@ -60,11 +60,52 @@ A target is an identifier or an address. An address with a video and a playlist 
 | `--output-dir` | `.` | Directory of the files |
 | `--name` | `{title} [{id}]` | File name with `{title}`, `{id}`, `{author}`, `{language}` and `{height}` |
 | `--overwrite` | off | Replace existing files |
+| `--reuse` | off | Return existing files instead of `ERR_OUTPUT_EXISTS` |
+| `--stdout` | off | Write the file of one video to the standard output |
 | `--search` | none | Also use the first videos found by a text, except live streams |
 | `--max-duration-seconds` | 0, no limit | Greatest video duration |
 | `--limit` | 100, 1 with `--search` | Videos read from each playlist, or found by the search |
 
 `subtitles` accepts the subtitle, output, search, duration and limit flags. `search` also accepts `--max-duration-seconds`: longer videos and live streams are left out of the results. In a download of a known video, a longer duration is the error `ERR_DURATION_LIMIT`. The standard dynamic range is preferred over HDR; an HDR format needs `--video-itag`. Files appear in the output directory only when they are complete.
+
+### Existing files
+
+With `--reuse`, a file that already exists is part of the result with `"reused":true`, and only the missing files are downloaded. The comparison uses the path only: a file with another quality or codec and the same name is accepted. `{height}` in `--name` separates the qualities. `formats` is empty when the main file is reused.
+
+### Files in memory
+
+`download --stdout` writes the file to the standard output and the JSON to the standard error. It accepts one video, and subtitles only with `--embed-subtitles`:
+
+```bash
+./ytsabr download --stdout --audio-only kXYiU_JCYtU > song.m4a
+```
+
+The worker returns the files in the answer with `"inline":true`, in `download` and `subtitles`:
+
+```json
+{"id":1,"ok":true,"data":{"files":[{"type":"audio","name":"Numb [kXYiU_JCYtU].m4a","size_bytes":3028304,"content":"AAAAHGZ0eXBN..."}]}}
+```
+
+`content` is Base64, which is one third larger than the file. On Linux nothing is written to the disk; other systems use temporary files that are removed. A download over `--max-memory-mb` returns `ERR_SIZE_LIMIT` before the transfer. A download can use about 3 times the size of its file in memory, for each simultaneous download, and an interrupted one keeps nothing to continue.
+
+### Timing
+
+The result of a download has the duration of every stage in milliseconds:
+
+```json
+"timing":{"search_ms":310,"waiting_ms":0,"access_ms":420,"download_ms":1850,"joining_ms":90,"total_ms":2670}
+```
+
+| Field | Stage |
+|---|---|
+| `search_ms` | Search for the video, 0 when the target is known |
+| `waiting_ms` | Wait for a free download slot of the worker |
+| `access_ms` | Sessions, account, video data and subtitles, with the refused attempts |
+| `download_ms` | Transfer of the tracks |
+| `joining_ms` | `ffmpeg` and the final files |
+| `total_ms` | Sum of the stages |
+
+A continued download only counts the current operation.
 
 ### Interrupted downloads
 
@@ -84,6 +125,7 @@ One video prints one JSON document. More targets, or a playlist, print one line 
 | `--ffmpeg` | `YTSABR_FFMPEG_PATH` | `ffmpeg` |
 | `--language`, `--region` | `YTSABR_LANGUAGE`, `YTSABR_REGION` | `en`, `US` |
 | `--concurrency` | `YTSABR_MAX_CONCURRENCY` | 4 simultaneous downloads |
+| `--max-memory-mb` | `YTSABR_MAX_MEMORY_MB` | 64 per download in memory |
 | `--timeout-ms` | `YTSABR_TIMEOUT_MS` | 1800000 per download, 0 for none |
 | `--shutdown-timeout-ms` | `YTSABR_SHUTDOWN_TIMEOUT_MS` | 10000 |
 | `--pretty` | | off, one line per document |
@@ -100,7 +142,7 @@ One video prints one JSON document. More targets, or a playlist, print one line 
 | `always` | Every video. Searches and playlists stay anonymous |
 | `never` | None |
 
-`used_account` in the result reports the use. Frequent automated use can make YouTube restrict an account.
+`used_account` in the result reports the use. YouTube delays the media of videos with ads for the account, about 5 s in the measured songs. A plan without ads on that video has no delay. Frequent automated use can make YouTube restrict an account.
 
 ## Worker
 
@@ -121,8 +163,8 @@ One request per line, one answer per line in completion order. `id` is returned 
 | `op` | Fields |
 |---|---|
 | `info` | `target` |
-| `download` | `target` or `query`, `limit`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `max_duration_seconds`, `progress` |
-| `subtitles` | `target` or `query`, `limit`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite`, `max_duration_seconds` |
+| `download` | `target` or `query`, `limit`, `audio_only`, `max_height`, `video_codecs`, `audio_codecs`, `video_itag`, `audio_itag`, `audio_language`, `container`, `subtitles`, `auto_subtitles`, `subtitle_format`, `embed_subtitles`, `output_dir`, `name`, `overwrite`, `reuse`, `inline`, `max_duration_seconds`, `progress` |
+| `subtitles` | `target` or `query`, `limit`, `subtitles`, `auto_subtitles`, `subtitle_format`, `output_dir`, `name`, `overwrite`, `reuse`, `inline`, `max_duration_seconds` |
 | `search` | `query`, `playlists`, `limit` (10), `max_duration_seconds` |
 | `playlist` | `target`, `limit` (10) |
 | `cancel` | `request_id` |
@@ -178,7 +220,8 @@ Several processes can share one cache directory.
 | `ERR_DURATION_LIMIT` | Video is longer than `--max-duration-seconds` |
 | `ERR_NO_RESULTS` | Search for a download found no video, or none within the limits |
 | `ERR_FORMAT_NOT_FOUND`, `ERR_LANGUAGE_NOT_FOUND`, `ERR_SUBTITLE_NOT_FOUND` | Video does not offer the requested track |
-| `ERR_OUTPUT_EXISTS` | File exists and `--overwrite` is off |
+| `ERR_OUTPUT_EXISTS` | File exists, and `--overwrite` and `--reuse` are off |
+| `ERR_SIZE_LIMIT` | Download in memory is larger than `--max-memory-mb` |
 | `ERR_RATE_LIMITED` | YouTube returned status 429 |
 | `ERR_NETWORK_FAILED`, `ERR_REQUEST_FAILED` | Connection failed, or unexpected HTTP status |
 | `ERR_RESPONSE_INVALID`, `ERR_PLAYER_SCRIPT` | YouTube changed a response or its player script |
