@@ -1,0 +1,317 @@
+// Command ytsabr searches and downloads YouTube videos. Every command prints JSON, and `ytsabr worker` keeps a process open.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	stderrors "errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+
+	"ytsabr/internal/config"
+	"ytsabr/internal/engine"
+	"ytsabr/internal/errors"
+	"ytsabr/internal/youtube"
+)
+
+// version is set by the build.
+var version = "dev"
+
+const usage = `ytsabr searches and downloads YouTube videos.
+
+USAGE:
+    ytsabr <command> [flags] [arguments]
+
+COMMANDS:
+    info      <video>              Describe a video, its formats, audio languages and subtitles
+    download  <video|playlist>...  Download videos or audio
+    subtitles <video>...           Download only the subtitles
+    search    <text>               Search videos, or playlists with --playlists
+    playlist  <playlist>           List the videos of a playlist
+    worker                         Read JSON requests from the standard input
+    doctor                         Check ffmpeg, the cache directory and the cookies
+    version                        Print the version
+
+Run ytsabr <command> -h for the flags of a command. Flags go before arguments.
+`
+
+// response is the output of a command and of a worker request.
+type response struct {
+	ID     json.RawMessage `json:"id,omitempty"`
+	OK     bool            `json:"ok"`
+	Target string          `json:"target,omitempty"`
+	Data   any             `json:"data,omitempty"`
+	Error  *errors.Error   `json:"error,omitempty"`
+}
+
+// answer builds a response from the result of an operation.
+func answer(data any, err error) response {
+	if err != nil {
+		return response{Error: errors.From(err)}
+	}
+	return response{OK: true, Data: data}
+}
+
+// write encodes a value as one JSON document.
+func write(w io.Writer, value any, pretty bool) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	if pretty {
+		encoder.SetIndent("", "  ")
+	}
+	return encoder.Encode(value)
+}
+
+// main runs the command and exits with status 1 after a failure.
+func main() {
+	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
+		fmt.Print(usage)
+		return
+	}
+	if !run(os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr) {
+		os.Exit(1)
+	}
+}
+
+// run parses the flags of a command, runs it and prints the result. It reports success.
+func run(command string, arguments []string, input io.Reader, output, help io.Writer) bool {
+	flags := flag.NewFlagSet("ytsabr "+command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	common, err := config.Bind(flags)
+	options := defaults()
+	playlists, limit := false, 1
+	switch command {
+	case "download":
+		bindDownload(flags, &options)
+		flags.IntVar(&limit, "limit", 100, "videos read from each playlist")
+	case "subtitles":
+		bindSubtitles(flags, &options)
+	case "search":
+		flags.BoolVar(&playlists, "playlists", false, "search playlists instead of videos")
+		flags.IntVar(&limit, "limit", 10, "number of results")
+	case "playlist":
+		flags.IntVar(&limit, "limit", 100, "number of videos")
+	case "info", "worker", "doctor", "version":
+	default:
+		err = errors.New(errors.InvalidRequest, "command %q is unknown", command)
+	}
+	if err == nil {
+		if err = flags.Parse(arguments); stderrors.Is(err, flag.ErrHelp) {
+			flags.SetOutput(help)
+			flags.Usage()
+			return true
+		} else if err != nil {
+			err = errors.New(errors.InvalidRequest, "%v", err)
+		}
+	}
+	finish := func(data any, err error) bool {
+		result := answer(data, err)
+		return write(output, result, common != nil && common.Pretty) == nil && result.OK
+	}
+	switch {
+	case err != nil:
+		return finish(nil, err)
+	case command == "version":
+		return finish(map[string]string{"version": version, "platform": runtime.GOOS + "/" + runtime.GOARCH, "go": runtime.Version()}, nil)
+	case limit < 1:
+		return finish(nil, errors.New(errors.InvalidRequest, "limit is not positive"))
+	}
+	e, err := engine.New(common)
+	if err != nil {
+		return finish(nil, err)
+	}
+	if command == "worker" {
+		return serve(e, common, input, output)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	targets := flags.Args()
+	switch command {
+	case "doctor":
+		return finish(doctor(ctx, common))
+	case "search":
+		return finish(search(ctx, e, strings.Join(targets, " "), playlists, limit))
+	case "download", "subtitles":
+		return batch(ctx, e, command, targets, options, limit, common.Concurrency, output, common.Pretty)
+	}
+	if len(targets) != 1 {
+		return finish(nil, errors.New(errors.InvalidRequest, "%s needs one target", command))
+	}
+	if command == "info" {
+		return finish(info(ctx, e, targets[0]))
+	}
+	return finish(playlist(ctx, e, targets[0], limit))
+}
+
+// defaults returns the options of a download without flags.
+func defaults() engine.DownloadOptions {
+	options := engine.DownloadOptions{Directory: ".", Name: "{title} [{id}]"}
+	options.MaxHeight, options.Container = 1080, "auto"
+	options.VideoCodecs, options.AudioCodecs = []string{"h264", "vp9", "av1"}, []string{"aac", "opus"}
+	options.Subtitles.Format = "srt"
+	return options
+}
+
+// bindSubtitles registers the flags of subtitles and files.
+func bindSubtitles(flags *flag.FlagSet, o *engine.DownloadOptions) {
+	list(flags, "subtitles", "subtitle languages separated by commas, or all", &o.Subtitles.Languages)
+	flags.BoolVar(&o.Subtitles.Automatic, "auto-subtitles", false, "accept automatic subtitles when there is no uploaded one")
+	flags.StringVar(&o.Subtitles.Format, "subtitle-format", o.Subtitles.Format, "subtitle format: srt or vtt")
+	flags.StringVar(&o.Directory, "output-dir", o.Directory, "directory of the files")
+	flags.StringVar(&o.Name, "name", o.Name, "file name with {title}, {id}, {author}, {language} and {height}")
+	flags.BoolVar(&o.Overwrite, "overwrite", false, "replace existing files")
+}
+
+// bindDownload registers the flags of a download.
+func bindDownload(flags *flag.FlagSet, o *engine.DownloadOptions) {
+	bindSubtitles(flags, o)
+	flags.BoolVar(&o.Embed, "embed-subtitles", false, "store the subtitles inside the video")
+	flags.BoolVar(&o.AudioOnly, "audio-only", false, "download only the audio")
+	flags.IntVar(&o.MaxHeight, "max-height", o.MaxHeight, "greatest video height")
+	list(flags, "video-codec", "accepted video codecs in order of preference: h264, vp9, av1", &o.VideoCodecs)
+	list(flags, "audio-codec", "accepted audio codecs in order of preference: aac, opus", &o.AudioCodecs)
+	flags.IntVar(&o.VideoItag, "video-itag", 0, "exact video format, see info")
+	flags.IntVar(&o.AudioItag, "audio-itag", 0, "exact audio format, see info")
+	flags.StringVar(&o.Preferences.Language, "audio-language", "", "audio language code; the original audio when empty")
+	flags.StringVar(&o.Container, "container", o.Container, "video container: auto, mp4, mkv or webm")
+}
+
+// list registers a flag with values separated by commas.
+func list(flags *flag.FlagSet, name, usage string, target *[]string) {
+	if len(*target) > 0 {
+		usage += " (default " + strings.Join(*target, ",") + ")"
+	}
+	flags.Func(name, usage, func(raw string) error {
+		*target = nil
+		for value := range strings.SplitSeq(raw, ",") {
+			if value = strings.TrimSpace(value); value != "" {
+				*target = append(*target, value)
+			}
+		}
+		return nil
+	})
+}
+
+// info describes one video.
+func info(ctx context.Context, e *engine.Engine, target string) (any, error) {
+	videoID, err := videoTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	return e.Info(ctx, videoID)
+}
+
+// videoTarget returns the video of a target.
+func videoTarget(target string) (string, error) {
+	videoID, _, err := youtube.ParseTarget(target)
+	if err == nil && videoID == "" {
+		err = errors.New(errors.InvalidRequest, "target is not a video")
+	}
+	return videoID, err
+}
+
+// playlist lists the videos of a playlist.
+func playlist(ctx context.Context, e *engine.Engine, target string, limit int) (any, error) {
+	_, playlistID, err := youtube.ParseTarget(target)
+	if err == nil && playlistID == "" {
+		err = errors.New(errors.InvalidRequest, "target is not a playlist")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return e.API().ReadPlaylist(ctx, playlistID, limit)
+}
+
+// search finds videos or playlists.
+func search(ctx context.Context, e *engine.Engine, query string, playlists bool, limit int) (any, error) {
+	switch {
+	case strings.TrimSpace(query) == "":
+		return nil, errors.New(errors.InvalidRequest, "search text is empty")
+	case playlists:
+		return e.API().SearchPlaylists(ctx, query, limit)
+	}
+	return e.API().SearchVideos(ctx, query, limit)
+}
+
+// fetch downloads the files of one video.
+func fetch(ctx context.Context, e *engine.Engine, command, videoID string, options engine.DownloadOptions) (any, error) {
+	if command == "subtitles" {
+		return e.SubtitleFiles(ctx, videoID, options)
+	}
+	return e.Download(ctx, videoID, options)
+}
+
+// batch downloads every target. One video prints one document; more videos print one line each, in completion order.
+func batch(ctx context.Context, e *engine.Engine, command string, targets []string, options engine.DownloadOptions, limit, concurrency int, output io.Writer, pretty bool) bool {
+	var videos []string
+	many, success := len(targets) > 1, true
+	for _, target := range targets {
+		videoID, playlistID, err := youtube.ParseTarget(target)
+		var list *youtube.Playlist
+		if err == nil && playlistID != "" {
+			many = true
+			list, err = e.API().ReadPlaylist(ctx, playlistID, limit)
+		}
+		switch {
+		case err != nil:
+			success = false
+			result := answer(nil, err)
+			result.Target = target
+			write(output, result, pretty && !many)
+		case list != nil:
+			for _, video := range list.Videos {
+				videos = append(videos, video.ID)
+			}
+		default:
+			videos = append(videos, videoID)
+		}
+	}
+	if len(targets) == 0 {
+		write(output, answer(nil, errors.New(errors.InvalidRequest, "%s needs a target", command)), pretty)
+		return false
+	}
+	var group sync.WaitGroup
+	var mutex sync.Mutex
+	limiter := make(chan struct{}, concurrency)
+	for _, videoID := range videos {
+		limiter <- struct{}{}
+		group.Go(func() {
+			defer func() { <-limiter }()
+			result := answer(fetch(ctx, e, command, videoID, options))
+			if many {
+				result.Target = videoID
+			}
+			mutex.Lock()
+			defer mutex.Unlock()
+			if write(output, result, pretty && !many) != nil || !result.OK {
+				success = false
+			}
+		})
+	}
+	group.Wait()
+	return success
+}
+
+// doctor checks the local requirements. It sends no request.
+func doctor(ctx context.Context, c *config.Config) (any, error) {
+	text, err := exec.CommandContext(ctx, c.FFmpeg, "-hide_banner", "-version").Output()
+	if err != nil {
+		return nil, errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
+	}
+	ffmpeg, _, _ := strings.Cut(string(text), "\n")
+	probe, err := os.CreateTemp(c.CacheDir, "probe-*")
+	if err != nil {
+		return nil, errors.New(errors.FileIO, "%v", err)
+	}
+	probe.Close()
+	os.Remove(probe.Name())
+	return map[string]any{"ffmpeg": strings.TrimSpace(ffmpeg), "cache_dir": c.CacheDir, "cookies": c.Cookies != "" && c.Account != config.AccountNever, "account": c.Account}, nil
+}

@@ -1,0 +1,157 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"ytsabr/internal/config"
+	"ytsabr/internal/engine"
+)
+
+// proxy receives the connections of the tests and never answers, so no request reaches YouTube.
+var proxy net.Listener
+
+// TestMain opens the proxy before the first request, because Go reads the proxy environment once.
+func TestMain(m *testing.M) {
+	var err error
+	if proxy, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+		panic(err)
+	}
+	os.Setenv("HTTPS_PROXY", "http://"+proxy.Addr().String())
+	os.Unsetenv("NO_PROXY")
+	os.Unsetenv("no_proxy")
+	os.Exit(m.Run())
+}
+
+// newEngine returns an engine that uses a temporary directory. The tests send no request to YouTube.
+func newEngine(t *testing.T) *engine.Engine {
+	t.Helper()
+	e, err := engine.New(&config.Config{Account: "auto", CacheDir: t.TempDir(), FFmpeg: "ffmpeg", Language: "en", Region: "US", Concurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// TestWorkerInvalid checks that invalid requests receive an answer with their identifier and do not stop the worker.
+func TestWorkerInvalid(t *testing.T) {
+	input := strings.Join([]string{
+		`not json`, "", `{"id":1,"op":"other"}`, `{"id":"two","op":"search"}`, `{"id":3,"op":"info","target":"https://example.com"}`,
+		`{"id":4,"op":"download","target":"jNQXAC9IVRw","max_height":0}`, `{"id":5,"op":"playlist","target":"jNQXAC9IVRw"}`,
+		`{"id":6,"op":"search","query":"a","limit":0}`, `{"id":7,"op":"search","query":"` + strings.Repeat("a", maxLine) + `"}`,
+	}, "\n")
+	var output bytes.Buffer
+	if !loop(newEngine(t), time.Second, nil, strings.NewReader(input), &output) {
+		t.Error("worker reported a failure")
+	}
+	identifiers := map[string]bool{}
+	for line := range strings.Lines(output.String()) {
+		var result response
+		if err := json.Unmarshal([]byte(line), &result); err != nil || result.OK || result.Error.Code != "ERR_INVALID_REQUEST" {
+			t.Errorf("answer = %.200s, %v", line, err)
+		}
+		identifiers[string(result.ID)] = true
+	}
+	if len(identifiers) != 7 || !identifiers[`"two"`] || !identifiers["6"] {
+		t.Errorf("identifiers = %v", identifiers)
+	}
+}
+
+// TestWorkerSignal checks that a stop signal ends the worker while its input is open.
+func TestWorkerSignal(t *testing.T) {
+	input, writer := io.Pipe()
+	defer writer.Close()
+	signals := make(chan os.Signal, 1)
+	signals <- os.Interrupt
+	done := make(chan bool, 1)
+	go func() { done <- loop(newEngine(t), time.Second, signals, input, io.Discard) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not stop")
+	}
+}
+
+// TestWorkerCancel checks that a running and a waiting download stop without affecting the worker. The proxy holds the running one.
+func TestWorkerCancel(t *testing.T) {
+	directory := t.TempDir()
+	input, requests := io.Pipe()
+	answers, output := io.Pipe()
+	go func() {
+		loop(newEngine(t), time.Second, nil, input, output)
+		output.Close()
+	}()
+	lines := bufio.NewScanner(answers)
+	read := func() (id, result string) {
+		if !lines.Scan() {
+			t.Fatal("worker stopped")
+		}
+		var answer response
+		if err := json.Unmarshal(lines.Bytes(), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if answer.Error != nil {
+			return string(answer.ID), string(answer.Error.Code)
+		}
+		data, _ := json.Marshal(answer.Data)
+		return string(answer.ID), string(data)
+	}
+	for _, id := range []string{"1", `"two"`} {
+		fmt.Fprintf(requests, `{"id":%s,"op":"download","target":"jNQXAC9IVRw","output_dir":%q}`+"\n", id, directory)
+	}
+	connection, err := proxy.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	for _, id := range []string{`"two"`, "1"} {
+		fmt.Fprintf(requests, `{"id":"stop","op":"cancel","request_id":%s}`+"\n", id)
+		got := map[string]string{}
+		for range 2 {
+			answered, result := read()
+			got[answered] = result
+		}
+		if got[`"stop"`] != `{"canceled":true}` || got[id] != "ERR_CANCELED" {
+			t.Errorf("answers after cancel of %s = %v", id, got)
+		}
+	}
+	for request, want := range map[string]string{`"request_id":1`: `{"canceled":false}`, `"limit":1`: "ERR_INVALID_REQUEST"} {
+		fmt.Fprintf(requests, `{"id":3,"op":"cancel",%s}`+"\n", request)
+		if _, got := read(); got != want {
+			t.Errorf("cancel with %s = %s, want %s", request, got, want)
+		}
+	}
+	requests.Close()
+	if lines.Scan() {
+		t.Errorf("unexpected answer %s", lines.Text())
+	}
+	if files, _ := os.ReadDir(directory); len(files) != 0 {
+		t.Errorf("%d files stayed in the directory", len(files))
+	}
+}
+
+// TestRunInvalid checks the answer and the status of invalid commands.
+func TestRunInvalid(t *testing.T) {
+	t.Setenv("YTSABR_CACHE_DIR", t.TempDir())
+	for _, arguments := range [][]string{
+		{"other"}, {"info"}, {"info", "a", "b"}, {"download"}, {"download", "--container", "avi", "jNQXAC9IVRw"}, {"download", "--name", "{x}", "jNQXAC9IVRw"},
+		{"download", "--embed-subtitles", "jNQXAC9IVRw"}, {"search", "--limit", "0", "a"}, {"info", "--missing"}, {"info", "--account", "always", "jNQXAC9IVRw"},
+	} {
+		var output bytes.Buffer
+		if run(arguments[0], arguments[1:], nil, &output, io.Discard) {
+			t.Errorf("%v succeeded", arguments)
+		}
+		var result response
+		if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Error == nil || !strings.HasPrefix(string(result.Error.Code), "ERR_INVALID") {
+			t.Errorf("%v printed %s", arguments, output.String())
+		}
+	}
+}
