@@ -288,8 +288,11 @@ func TestHelp(t *testing.T) {
 			t.Errorf("flags of download = %s", output.String())
 		}
 	}
+	for _, name := range []string{"YTSABR_COOKIES_PATH", "YTSABR_CACHE_DIR", "YTSABR_CLIENTS_PATH", "YTSABR_FFMPEG_PATH"} {
+		t.Setenv(name, "/personal/path")
+	}
 	var output bytes.Buffer
-	if !run("help", nil, nil, &output, io.Discard) || !strings.Contains(output.String(), "--shutdown-timeout-ms <ms>") {
+	if !run("help", nil, nil, &output, io.Discard) || !strings.Contains(output.String(), "--shutdown-timeout-ms <ms>") || strings.Contains(output.String(), "/personal") {
 		t.Errorf("help = %s", output.String())
 	}
 }

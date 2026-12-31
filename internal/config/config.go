@@ -45,9 +45,13 @@ func Bind(flags *flag.FlagSet) (*Config, error) {
 	}
 	flags.StringVar(&c.Cookies, "cookies", os.Getenv("YTSABR_COOKIES_PATH"), "`path` Netscape cookies.txt file of a YouTube account")
 	flags.StringVar(&c.Account, "account", env("YTSABR_ACCOUNT", AccountAuto), "`policy` Use of the account: auto, always or never")
-	flags.StringVar(&c.CacheDir, "cache-dir", env("YTSABR_CACHE_DIR", filepath.Join(cache, "ytsabr")), "`path` Directory of the saved sessions and player scripts")
+	flags.StringVar(&c.CacheDir, "cache-dir", env("YTSABR_CACHE_DIR", filepath.Join(cache, "ytsabr")), "`path` Directory of the saved sessions and player scripts (default: ytsabr in the user cache directory)")
 	flags.StringVar(&c.Clients, "clients-file", os.Getenv("YTSABR_CLIENTS_PATH"), "`path` JSON file with changes of the YouTube clients")
-	flags.StringVar(&c.FFmpeg, "ffmpeg", env("YTSABR_FFMPEG_PATH", "ffmpeg"), "`path` Path of the ffmpeg binary")
+	flags.StringVar(&c.FFmpeg, "ffmpeg", env("YTSABR_FFMPEG_PATH", "ffmpeg"), "`path` Path of the ffmpeg binary (default: ffmpeg)")
+	// The help shows no path of the current user.
+	for _, name := range []string{"cookies", "cache-dir", "clients-file", "ffmpeg"} {
+		flags.Lookup(name).DefValue = ""
+	}
 	flags.StringVar(&c.Language, "language", env("YTSABR_LANGUAGE", "en"), "`code` Language of titles and YouTube messages")
 	flags.StringVar(&c.Region, "region", env("YTSABR_REGION", "US"), "`code` Country of search results")
 	flags.BoolVar(&c.Pretty, "pretty", false, "Indent the JSON output")
