@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check go.mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run race detector tests
+        run: go test -race ./...
+
+      - name: Validate shell scripts syntax
+        run: bash -n install.sh scripts/test_install.sh
+
+      - name: Run install script tests
+        run: |
+          sh scripts/test_install.sh
+          bash scripts/test_install.sh
+
+      - name: Run shellcheck
+        run: shellcheck install.sh scripts/*.sh
+
+      - name: Build binary (CGO disabled)
+        run: CGO_ENABLED=0 go build ./...
+
+  test-cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Run install script tests (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          sh scripts/test_install.sh
+          bash scripts/test_install.sh

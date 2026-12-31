@@ -1,4 +1,13 @@
-ytsabr
-!cmd/ytsabr
+# Binaries and build artifacts
+/ytsabr
+/bin/
+/dist/
 *.exe
+
+# Test and coverage artifacts
+*.test
+*.out
+
+# Account cookies and incomplete downloads
 cookies*.txt
+.ytsabr-*
