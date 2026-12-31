@@ -107,6 +107,23 @@ func TestStream(t *testing.T) {
 	}
 }
 
+// TestCapabilities checks that a request declares the chosen video format, and high dynamic range only when it has it.
+func TestCapabilities(t *testing.T) {
+	for _, hdr := range []bool{false, true} {
+		s := &stream{tracks: []*track{newTrack(Track{Format: Format{Itag: 1, Codec: "vp9", Width: 854, Height: 480, FrameRate: 30, HDR: hdr}}), newTrack(Track{Format: Format{Itag: 2}})}}
+		request, err := decode(s.body())
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, _ := decode(request.bytes[1])
+		declared, _ := decode(state.bytes[38])
+		video, _ := decode(declared.bytes[1])
+		if video.integer(1) != 4 || video.integer(3) != 480 || video.integer(4) != 854 || video.integer(11) != 30 || (video.integer(15) == 1) != hdr || (declared.integer(5) == 3) != hdr {
+			t.Errorf("HDR %t declared %v and %v", hdr, declared.integers, video.integers)
+		}
+	}
+}
+
 // TestResume checks that another session continues after the last complete segment, although the server sends the initialization again.
 func TestResume(t *testing.T) {
 	var states [2]State

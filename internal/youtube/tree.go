@@ -78,6 +78,7 @@ var clock = regexp.MustCompile(`^(\d+:)?\d{1,2}:\d{2}$`)
 
 // seconds converts a duration such as 1:02:03. Other texts return zero.
 func seconds(value string) (total int) {
+	value = strings.ReplaceAll(value, ",", "")
 	if !clock.MatchString(value) {
 		return 0
 	}

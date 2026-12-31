@@ -3,6 +3,7 @@ package youtube
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -26,6 +27,8 @@ type application struct {
 	sabr.Client
 	name     string
 	platform string
+	// language replaces the configured language when it is set.
+	language string
 }
 
 var (
@@ -33,17 +36,17 @@ var (
 	anonymousApp = application{sabr.Client{
 		Name: 101, Version: "1.02", OSName: "visionOS", OSVersion: "26.5.23O471", DeviceMake: "Apple", DeviceModel: "RealityDevice17,1",
 		UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-	}, "VISIONOS", "MOBILE"}
+	}, "VISIONOS", "MOBILE", ""}
 	// accountApp accepts account cookies. Its addresses need the player script, and the server can delay videos with ads.
 	accountApp = application{sabr.Client{
 		Name: 2, Version: "2.20260205.04.01", OSName: "Android", OSVersion: "15",
 		UserAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
-	}, "MWEB", "MOBILE"}
+	}, "MWEB", "MOBILE", ""}
 	// catalogApp answers searches and playlists without a session.
 	catalogApp = application{sabr.Client{
 		Name: 1, Version: "2.20261222.00.00", OSName: "Windows", OSVersion: "10.0",
 		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
-	}, "WEB", "DESKTOP"}
+	}, "WEB", "DESKTOP", ""}
 )
 
 // API sends requests to YouTube.
@@ -120,7 +123,7 @@ var hasIPv6 = sync.OnceValue(func() bool {
 // post sends an InnerTube request and decodes the JSON response.
 func (a *API) post(ctx context.Context, app application, access Access, endpoint string, body map[string]any, result any) error {
 	client := map[string]any{
-		"hl": a.language, "gl": a.region, "clientName": app.name, "clientVersion": app.Version, "platform": app.platform,
+		"hl": cmp.Or(app.language, a.language), "gl": a.region, "clientName": app.name, "clientVersion": app.Version, "platform": app.platform,
 		"osName": app.OSName, "osVersion": app.OSVersion, "userAgent": app.UserAgent,
 	}
 	if app.DeviceMake != "" {

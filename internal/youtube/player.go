@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"strconv"
 	"strings"
 
 	"ytsabr/internal/errors"
@@ -29,12 +28,14 @@ type Video struct {
 	DurationSeconds int    `json:"duration_seconds"`
 	Thumbnail       string `json:"thumbnail"`
 	IsLive          bool   `json:"is_live"`
+	// ViewCount is nil when it is unknown, as in playlists. PublishedText only exists in searches, such as 2 days ago.
+	ViewCount     *int64 `json:"view_count"`
+	PublishedText string `json:"published_text,omitempty"`
 }
 
 // Details is the part of a video description that searches and playlists do not have.
 type Details struct {
 	ChannelID   string   `json:"channel_id"`
-	ViewCount   int64    `json:"view_count"`
 	Description string   `json:"description"`
 	Keywords    []string `json:"keywords"`
 }
@@ -214,14 +215,12 @@ func (a *API) player(ctx context.Context, access Access, videoID, reload string)
 		return nil, errors.New(errors.NotPlayable, "%s", reason)
 	}
 	details := response.VideoDetails
-	// A missing or hidden count stays zero.
-	views, _ := strconv.ParseInt(details.Views, 10, 64)
 	player := &Player{
 		Video: Video{
 			ID: details.ID, URL: VideoURL(details.ID), Title: details.Title, Author: details.Author,
-			DurationSeconds: details.Seconds, Thumbnail: lastURL(details.Thumbnail.Thumbnails), IsLive: details.IsLive,
+			DurationSeconds: details.Seconds, Thumbnail: lastURL(details.Thumbnail.Thumbnails), IsLive: details.IsLive, ViewCount: count(details.Views),
 		},
-		Details: Details{ChannelID: details.ChannelID, ViewCount: views, Description: details.Description, Keywords: append([]string{}, details.Keywords...)},
+		Details: Details{ChannelID: details.ChannelID, Description: details.Description, Keywords: append([]string{}, details.Keywords...)},
 		Formats: response.StreamingData.Formats, Client: app.Client, api: a, access: access,
 	}
 	for _, track := range response.Captions.Renderer.Tracks {
@@ -303,7 +302,10 @@ func (f Format) Language() (code string, original bool) {
 
 // Stream returns the identification of the format for the media server.
 func (f Format) Stream() sabr.Format {
-	stream := sabr.Format{Itag: f.Itag, LastModified: f.LastModified, Xtags: f.Xtags, Height: f.Height}
+	stream := sabr.Format{Itag: f.Itag, LastModified: f.LastModified, Xtags: f.Xtags}
+	if kind, codec := f.Kind(); kind == "video" {
+		stream.Codec, stream.Width, stream.Height, stream.FrameRate, stream.Bitrate, stream.HDR = codec, f.Width, f.Height, f.FPS, f.Bitrate, f.IsHDR()
+	}
 	if f.AudioTrack != nil {
 		stream.AudioTrackID = f.AudioTrack.ID
 	}

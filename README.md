@@ -22,7 +22,7 @@ Requires Go 1.27 or later to build.
 
 | Command | Result |
 |---|---|
-| `info <video>` | Title, author, channel, views, description, keywords, formats, audio languages and subtitles |
+| `info <video>` | Description, public numbers, formats, audio languages and subtitles |
 | `download <video\|playlist>...` | Video or audio files |
 | `subtitles <video\|playlist>...` | Subtitle files |
 | `search <text>` | Videos, or playlists with `--playlists` |
@@ -41,6 +41,30 @@ A target is an identifier or an address. An address with a video and a playlist 
 ./ytsabr download --audio-only --search "linkin park" --limit 5 --max-duration-seconds 600
 ./ytsabr download --audio-only --limit 20 "https://www.youtube.com/playlist?list=PL9LkJszkF_Z6bJ82689htd2wch-HVbzCO"
 ```
+
+### Public numbers
+
+| Field | Commands | Description |
+|---|---|---|
+| `view_count` | `info`, `search`, `download` | Views. For a live stream, the total since its start |
+| `published_text` | `search` | Relative date in the configured language, such as `2 days ago` |
+| `like_count` | `info` | Likes |
+| `hype_points` | `info` | Points of the hype ranking, only while the video takes part in it |
+| `comment_count`, `subscriber_count` | `info` | Rounded by YouTube, such as 639000 for 639K |
+| `viewer_count` | `info` | Current viewers of a live stream |
+| `published_date` | `info` | Date as `YYYY-MM-DD` |
+
+A number that YouTube does not show is `null`. `info` sends one more request for them at the same time, and still answers when it fails.
+
+### Content
+
+| Content | Support |
+|---|---|
+| Shorts, 360° and HDR videos, ended live streams | Yes. A short is a vertical video, and `--max-height` limits its shorter side |
+| Playlists and lists of a channel (`UU`, `UUSH`, `UULV`) | Yes. A list of shorts has no durations |
+| Videos made for children | Only with an account. YouTube answers `This video is not available` without it |
+| Current and scheduled live streams | `info` only for a current one. The download returns `ERR_LIVE_NOT_SUPPORTED` or `ERR_NOT_PLAYABLE` |
+| Automatic mixes (`RD`), channel addresses | No |
 
 ### Download flags
 

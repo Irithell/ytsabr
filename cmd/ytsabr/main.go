@@ -353,7 +353,10 @@ func firstVideos(ctx context.Context, e *engine.Engine, query string, count, max
 	if strings.TrimSpace(query) == "" {
 		return nil, errors.New(errors.InvalidRequest, "search text is empty")
 	}
-	videos, err := e.API().SearchVideos(ctx, query, count, func(video youtube.Video) bool { return !video.IsLive && withinDuration(video, maxDuration) })
+	videos, err := e.API().SearchVideos(ctx, query, count, func(video youtube.Video) bool {
+		// A video without a duration did not start yet.
+		return !video.IsLive && video.DurationSeconds > 0 && withinDuration(video, maxDuration)
+	})
 	if err != nil {
 		return nil, err
 	}

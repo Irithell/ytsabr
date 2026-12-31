@@ -157,6 +157,7 @@ func describe(format youtube.Format) FormatInfo {
 type Info struct {
 	youtube.Video
 	youtube.Details
+	youtube.Statistics
 	Formats        []FormatInfo       `json:"formats"`
 	AudioLanguages []string           `json:"audio_languages"`
 	Subtitles      []youtube.Subtitle `json:"subtitles"`
@@ -165,6 +166,15 @@ type Info struct {
 
 // Info returns the description of a video.
 func (e *Engine) Info(ctx context.Context, videoID string) (*Info, error) {
+	statistics := make(chan *youtube.Statistics, 1)
+	go func() {
+		// The video is still described when only its numbers fail.
+		found, err := e.api.Statistics(ctx, videoID)
+		if err != nil {
+			found = &youtube.Statistics{}
+		}
+		statistics <- found
+	}()
 	var info *Info
 	err := e.withAccess(ctx, func(access youtube.Access) error {
 		player, err := e.api.Player(ctx, access, videoID)
@@ -185,7 +195,11 @@ func (e *Engine) Info(ctx context.Context, videoID string) (*Info, error) {
 		slices.Sort(info.AudioLanguages)
 		return nil
 	})
-	return info, err
+	if err != nil {
+		return nil, err
+	}
+	info.Statistics = *<-statistics
+	return info, nil
 }
 
 // SubtitleOptions selects subtitle tracks.

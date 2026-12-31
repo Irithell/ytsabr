@@ -29,8 +29,28 @@ type Format struct {
 	Itag         int
 	LastModified uint64
 	Xtags        string
-	Height       int
 	AudioTrackID string
+	// The next fields describe a video.
+	Codec     string
+	Width     int
+	Height    int
+	FrameRate int
+	Bitrate   int
+	HDR       bool
+}
+
+// videoCodecs lists the codec numbers of the protocol.
+var videoCodecs = map[string]uint64{"h264": 2, "vp9": 4, "av1": 8}
+
+// capabilities declares that the client plays exactly this video format.
+// Without it the server offers only the HDR formats of an HDR video and refuses the others.
+func (f Format) capabilities() message {
+	video := message(nil).integer(1, videoCodecs[f.Codec]).integer(2, 1).integer(3, uint64(f.Height)).integer(4, uint64(f.Width)).
+		integer(11, uint64(f.FrameRate)).integer(12, uint64(f.Bitrate))
+	if !f.HDR {
+		return message(nil).bytes(1, video)
+	}
+	return message(nil).bytes(1, video.integer(15, 1)).integer(5, 3)
 }
 
 // Client identifies the YouTube application that requested the player response.
@@ -220,7 +240,7 @@ func (s *stream) body() message {
 	if len(s.tracks) == 1 {
 		state = state.integer(40, 1) // Audio only.
 	} else {
-		state = state.integer(21, uint64(s.tracks[0].Format.Height)).integer(40, 0)
+		state = state.integer(21, uint64(s.tracks[0].Format.Height)).bytes(38, s.tracks[0].Format.capabilities()).integer(40, 0)
 	}
 	if audio.Format.AudioTrackID != "" {
 		state = state.text(69, audio.Format.AudioTrackID)

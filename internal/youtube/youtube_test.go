@@ -77,6 +77,31 @@ func TestAccountHost(t *testing.T) {
 	}
 }
 
+// TestStatistics checks the numbers of a page and a page without them.
+func TestStatistics(t *testing.T) {
+	read := func(document string) string {
+		var page any
+		if err := json.Unmarshal([]byte(document), &page); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(readStatistics(page))
+		return string(data)
+	}
+	full := `[{"videoPrimaryInfoRenderer":{"superTitleLink":{"runs":[{"text":"1.2K hype points"}]},"dateText":{"simpleText":"Premiered Dec 9, 2026"},
+		"viewCount":{"videoViewCountRenderer":{"isLive":true,"originalViewCount":"10717"}},
+		"menu":{"segmentedLikeDislikeButtonViewModel":{"likeButtonViewModel":[{"accessibilityText":"like this video along with 1,170 other people"}]}}}},
+		{"videoOwnerRenderer":{"subscriberCountText":{"simpleText":"25.6M subscribers"}}},
+		{"engagementPanelTitleHeaderRenderer":{"title":{"simpleText":"Comments"},"contextualInfo":{"runs":[{"text":"47"}]}}}]`
+	want := `{"like_count":1170,"hype_points":1200,"comment_count":47,"subscriber_count":25600000,"viewer_count":10717,"published_date":"2026-12-09"}`
+	if got := read(full); got != want {
+		t.Errorf("statistics = %s, want %s", got, want)
+	}
+	want = `{"like_count":null,"hype_points":null,"comment_count":null,"subscriber_count":null,"viewer_count":null,"published_date":null}`
+	if got := read(`{"videoPrimaryInfoRenderer":{"superTitleLink":{"runs":[{"text":"#1 on trending"}]},"dateText":{"simpleText":"Premiered 2 hours ago"}}}`); got != want {
+		t.Errorf("statistics without numbers = %s", got)
+	}
+}
+
 // TestTree checks the readers of the response trees.
 func TestTree(t *testing.T) {
 	var node any
@@ -92,7 +117,7 @@ func TestTree(t *testing.T) {
 	if dig(node, "b", 9, "x") != nil || dig(nil, "a", 0) != nil {
 		t.Error("dig found a missing value")
 	}
-	for value, want := range map[string]int{"3:08": 188, "1:02:03": 3723, "": 0, "LIVE": 0, "49 videos": 0} {
+	for value, want := range map[string]int{"3:08": 188, "1:02:03": 3723, "1,000:00:01": 3600001, "": 0, "LIVE": 0, "49 videos": 0} {
 		if got := seconds(value); got != want {
 			t.Errorf("seconds(%q) = %d; want %d", value, got, want)
 		}

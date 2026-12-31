@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ytsabr/internal/errors"
@@ -25,10 +26,11 @@ type Playlist struct {
 	Title     string  `json:"title"`
 	Author    string  `json:"author"`
 	Thumbnail string  `json:"thumbnail"`
-	Videos    []Video `json:"videos,omitempty"`
+	Videos    []Video `json:"videos,omitzero"`
 }
 
 var (
+	notDigit        = regexp.MustCompile(`\D`)
 	videoPattern    = regexp.MustCompile(`^[\w-]{11}$`)
 	playlistPattern = regexp.MustCompile(`^(PL|UU|OL|RD|FL|LL|WL)[\w-]*$`)
 )
@@ -92,6 +94,11 @@ func (a *API) SearchVideos(ctx context.Context, query string, limit int, accept 
 				IsLive: duration == "" && slices.ContainsFunc(collect(node, "metadataBadgeRenderer"), func(badge any) bool {
 					return text(dig(badge, "style")) == "BADGE_STYLE_TYPE_LIVE_NOW"
 				}),
+				PublishedText: text(dig(node, "publishedTimeText")),
+			}
+			// The number is complete in every language, and only the separators change. A live stream has viewers instead.
+			if views, err := strconv.ParseInt(notDigit.ReplaceAllString(text(dig(node, "viewCountText")), ""), 10, 64); err == nil && !video.IsLive {
+				video.ViewCount = &views
 			}
 			if accept(video) {
 				videos = append(videos, video)
@@ -154,8 +161,19 @@ func (a *API) ReadPlaylist(ctx context.Context, id string, limit int) (*Playlist
 			video := Video{ID: videoID, URL: VideoURL(videoID), Title: title, Author: author, Thumbnail: thumbnail}
 			for _, badge := range collect(dig(node, "contentImage"), "thumbnailBadgeViewModel") {
 				video.DurationSeconds = max(video.DurationSeconds, seconds(text(dig(badge, "text"))))
+				video.IsLive = video.IsLive || text(dig(badge, "badgeStyle")) == "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE"
 			}
 			playlist.Videos = append(playlist.Videos, video)
+		}
+		for _, node := range collect(page, "shortsLockupViewModel") {
+			videoID := text(dig(node, "onTap", "innertubeCommand", "reelWatchEndpoint", "videoId"))
+			if videoID == "" || len(playlist.Videos) == limit {
+				continue
+			}
+			playlist.Videos = append(playlist.Videos, Video{
+				ID: videoID, URL: VideoURL(videoID), Title: text(dig(node, "overlayMetadata", "primaryText")), Author: playlist.Author,
+				Thumbnail: lastURL(dig(node, "thumbnailViewModel", "thumbnailViewModel", "image", "sources")),
+			})
 		}
 		return len(playlist.Videos) < limit
 	})
