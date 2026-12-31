@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // TestParseTarget checks identifiers, addresses and texts that are not targets.

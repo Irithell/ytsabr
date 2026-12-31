@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/sabr"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/sabr"
 )
 
 // Access identifies who requests playback data, an anonymous visitor or the account, and whether only IPv4 is used.

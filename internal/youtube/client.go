@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/playerjs"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/playerjs"
 )
 
 // maxResponse limits the size of one JSON response.

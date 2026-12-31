@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // message is a Protocol Buffers message under construction.

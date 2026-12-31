@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // workspace holds the working files of a download, in a directory or in memory.

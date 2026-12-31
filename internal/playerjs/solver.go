@@ -16,7 +16,7 @@ import (
 
 	"github.com/dop251/goja"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 const (

@@ -7,43 +7,43 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	"ytsabr/internal/config"
-	"ytsabr/internal/engine"
-	"ytsabr/internal/errors"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/config"
+	"github.com/Irithell/ytsabr/internal/engine"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/media"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
-// version is set by the build.
-var version = "dev"
+// Build metadata, set by the release build.
+var (
+	version = "dev"
+	commit  = "unknown"
+	builtAt = "unknown"
+)
 
-const usage = `ytsabr searches and downloads YouTube videos.
+// build describes the executable.
+type build struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	BuiltAt string `json:"built_at"`
+	OS      string `json:"os"`
+	Arch    string `json:"arch"`
+}
 
-USAGE:
-    ytsabr <command> [flags] [arguments]
-
-COMMANDS:
-    info      <video>              Describe a video, its formats, audio languages and subtitles
-    download  <video|playlist>...  Download videos or audio
-    subtitles <video>...           Download only the subtitles
-    search    <text>               Search videos, or playlists with --playlists
-    playlist  <playlist>           List the videos of a playlist
-    worker                         Read JSON requests from the standard input
-    doctor                         Check ffmpeg, the cache directory and the cookies
-    version                        Print the version
-
-Run ytsabr <command> -h for the flags of a command.
-`
+// thisBuild returns the description of the running executable.
+func thisBuild() build { return build{version, commit, builtAt, runtime.GOOS, runtime.GOARCH} }
 
 // maxWidth is the greatest line length of a joined object in the pretty output.
 const maxWidth = 180
@@ -115,13 +115,45 @@ func compact(document string) string {
 
 // main runs the command and exits with status 1 after a failure.
 func main() {
-	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
-		fmt.Print(usage)
-		return
-	}
-	if !run(os.Args[1], os.Args[2:], os.Stdin, os.Stdout, os.Stderr) {
+	arguments, err := hoist(os.Args[1:])
+	if err != nil {
+		write(os.Stdout, answer(nil, err), false)
 		os.Exit(1)
 	}
+	if !run(arguments[0], arguments[1:], os.Stdin, os.Stdout, os.Stderr) {
+		os.Exit(1)
+	}
+}
+
+// hoist moves the common flags before the command to its arguments, so the first returned value is always a command.
+// The help of a command is the same as its -h flag.
+func hoist(arguments []string) ([]string, error) {
+	if len(arguments) == 0 {
+		return []string{"help"}, nil
+	}
+	if arguments[0] == "help" && len(arguments) > 1 && !strings.HasPrefix(arguments[1], "-") {
+		return []string{arguments[1], "-h"}, nil
+	}
+	if !strings.HasPrefix(arguments[0], "-") {
+		return arguments, nil
+	}
+	if arguments[0] == "--version" || arguments[0] == "-v" {
+		return append([]string{"version"}, arguments[1:]...), nil
+	}
+	flags, err := commonFlags()
+	if err != nil {
+		return nil, err
+	}
+	if err := flags.Parse(arguments); stderrors.Is(err, flag.ErrHelp) {
+		return []string{"help"}, nil
+	} else if err != nil {
+		return nil, flagError(err)
+	}
+	rest := flags.Args()
+	if len(rest) == 0 {
+		return nil, errors.New(errors.InvalidRequest, "command is empty")
+	}
+	return slices.Concat(rest[:1], arguments[:len(arguments)-len(rest)], rest[1:]), nil
 }
 
 // run parses the flags of a command, runs it and prints the result. It reports success.
@@ -138,27 +170,27 @@ func run(command string, arguments []string, input io.Reader, output, messages i
 		} else {
 			bindSubtitles(flags, &options)
 		}
-		flags.IntVar(&limit, "limit", 100, "videos read from each playlist, or found by --search (default 1)")
-		flags.StringVar(&query, "search", "", "also use the first videos found by this text")
-		flags.IntVar(&options.MaxDuration, "max-duration-seconds", 0, "greatest video duration, 0 for none")
+		flags.IntVar(&limit, "limit", 100, "`n` Videos read from each playlist, or found by --search, which uses 1 when omitted")
+		flags.StringVar(&query, "search", "", "`text` Also use the first videos found by this text")
+		flags.IntVar(&options.MaxDuration, "max-duration-seconds", 0, "`seconds` Greatest video duration, 0 for none")
 	case "search":
-		flags.BoolVar(&playlists, "playlists", false, "search playlists instead of videos")
-		flags.IntVar(&limit, "limit", 10, "number of results")
-		flags.IntVar(&options.MaxDuration, "max-duration-seconds", 0, "greatest video duration, 0 for none")
+		flags.BoolVar(&playlists, "playlists", false, "Search playlists instead of videos")
+		flags.IntVar(&limit, "limit", 10, "`n` Number of results")
+		flags.IntVar(&options.MaxDuration, "max-duration-seconds", 0, "`seconds` Greatest video duration, 0 for none")
 	case "playlist":
-		flags.IntVar(&limit, "limit", 100, "number of videos")
-	case "info", "worker", "doctor", "version":
+		flags.IntVar(&limit, "limit", 100, "`n` Number of videos")
+	case "info", "worker", "doctor", "completions", "version", "help":
 	default:
 		err = errors.New(errors.InvalidRequest, "command %q is unknown", command)
 	}
 	var targets []string
 	if err == nil {
 		if targets, err = parse(flags, arguments); stderrors.Is(err, flag.ErrHelp) {
-			flags.SetOutput(messages)
-			flags.Usage()
-			return true
+			if err = writeCommandHelp(output, command, flags); err == nil {
+				return true
+			}
 		} else if err != nil {
-			err = errors.New(errors.InvalidRequest, "%v", err)
+			err = flagError(err)
 		}
 	}
 	content := output
@@ -172,10 +204,22 @@ func run(command string, arguments []string, input io.Reader, output, messages i
 	switch {
 	case err != nil:
 		return finish(nil, err)
-	case len(targets) > 0 && (command == "worker" || command == "doctor" || command == "version"):
+	case len(targets) > 0 && slices.Contains([]string{"worker", "doctor", "version", "help"}, command):
 		return finish(nil, errors.New(errors.InvalidRequest, "%s accepts no argument", command))
+	case command == "help":
+		if err := writeHelp(output); err != nil {
+			return finish(nil, err)
+		}
+		return true
 	case command == "version":
-		return finish(map[string]string{"version": version, "platform": runtime.GOOS + "/" + runtime.GOARCH, "go": runtime.Version()}, nil)
+		return finish(thisBuild(), nil)
+	case command == "completions":
+		script, err := completions(targets)
+		if err != nil {
+			return finish(nil, err)
+		}
+		_, err = io.WriteString(output, script)
+		return err == nil
 	case limit < 1:
 		return finish(nil, errors.New(errors.InvalidRequest, "limit is not positive"))
 	case options.MaxDuration < 0:
@@ -225,6 +269,23 @@ func run(command string, arguments []string, input io.Reader, output, messages i
 	return finish(playlist(ctx, e, targets[0], limit))
 }
 
+// flagPattern matches the messages of the flag package.
+var flagPattern = regexp.MustCompile(`^(?:flag provided but not defined: -(\S+)|flag needs an argument: -(\S+)|invalid (?:boolean )?value (".*") for (?:flag )?-([^\s:]+): .*)$`)
+
+// flagError converts an error of the flag package to the form of the other messages.
+func flagError(err error) error {
+	match := flagPattern.FindStringSubmatch(err.Error())
+	switch {
+	case match == nil:
+		return errors.New(errors.InvalidRequest, "%v", err)
+	case match[1] != "":
+		return errors.New(errors.InvalidRequest, "flag --%s is unknown", match[1])
+	case match[2] != "":
+		return errors.New(errors.InvalidRequest, "flag --%s has no value", match[2])
+	}
+	return errors.New(errors.InvalidRequest, "flag --%s does not accept %s", match[4], match[3])
+}
+
 // parse reads flags before, between and after the arguments, and returns the arguments. Every value after -- is an argument.
 // A video identifier can start with a hyphen, so an unknown flag in that form is an argument too.
 func parse(flags *flag.FlagSet, arguments []string) ([]string, error) {
@@ -260,34 +321,34 @@ func defaults() engine.DownloadOptions {
 
 // bindSubtitles registers the flags of subtitles and files.
 func bindSubtitles(flags *flag.FlagSet, o *engine.DownloadOptions) {
-	list(flags, "subtitles", "subtitle languages separated by commas, or all", &o.Subtitles.Languages)
-	flags.BoolVar(&o.Subtitles.Automatic, "auto-subtitles", false, "accept automatic subtitles when there is no uploaded one")
-	flags.StringVar(&o.Subtitles.Format, "subtitle-format", o.Subtitles.Format, "subtitle format: srt or vtt")
-	flags.StringVar(&o.Directory, "output-dir", o.Directory, "directory of the files")
-	flags.StringVar(&o.Name, "name", o.Name, "file name with {title}, {id}, {author}, {language} and {height}")
-	flags.BoolVar(&o.Overwrite, "overwrite", false, "replace existing files")
-	flags.BoolVar(&o.Reuse, "reuse", false, "return existing files instead of an error, without checking their content")
+	list(flags, "subtitles", "`codes` Subtitle languages separated by commas, or all", &o.Subtitles.Languages)
+	flags.BoolVar(&o.Subtitles.Automatic, "auto-subtitles", false, "Accept automatic subtitles when there is no uploaded one")
+	flags.StringVar(&o.Subtitles.Format, "subtitle-format", o.Subtitles.Format, "`format` Format of the subtitle files: srt or vtt")
+	flags.StringVar(&o.Directory, "output-dir", o.Directory, "`path` Directory of the files")
+	flags.StringVar(&o.Name, "name", o.Name, "`template` File name with {title}, {id}, {author}, {language} and {height}")
+	flags.BoolVar(&o.Overwrite, "overwrite", false, "Replace existing files")
+	flags.BoolVar(&o.Reuse, "reuse", false, "Return existing files instead of an error, without checking their content")
 }
 
 // bindDownload registers the flags of a download.
 func bindDownload(flags *flag.FlagSet, o *engine.DownloadOptions) {
 	bindSubtitles(flags, o)
-	flags.BoolVar(&o.InMemory, "stdout", false, "write the file of one video to the standard output, and the JSON to the standard error")
-	flags.BoolVar(&o.Embed, "embed-subtitles", false, "store the subtitles inside the video")
-	flags.BoolVar(&o.AudioOnly, "audio-only", false, "download only the audio")
-	flags.IntVar(&o.MaxHeight, "max-height", o.MaxHeight, "greatest video height")
-	list(flags, "video-codec", "accepted video codecs in order of preference: h264, vp9, av1", &o.VideoCodecs)
-	list(flags, "audio-codec", "accepted audio codecs in order of preference: aac, opus", &o.AudioCodecs)
-	flags.IntVar(&o.VideoItag, "video-itag", 0, "exact video format, see info")
-	flags.IntVar(&o.AudioItag, "audio-itag", 0, "exact audio format, see info")
-	flags.StringVar(&o.Preferences.Language, "audio-language", "", "audio language code; the original audio when empty")
-	flags.StringVar(&o.Container, "container", o.Container, "video container: auto, mp4, mkv or webm")
+	flags.BoolVar(&o.InMemory, "stdout", false, "Write the file of one video to stdout, and the JSON to stderr")
+	flags.BoolVar(&o.Embed, "embed-subtitles", false, "Store the subtitles inside the video")
+	flags.BoolVar(&o.AudioOnly, "audio-only", false, "Download only the audio")
+	flags.IntVar(&o.MaxHeight, "max-height", o.MaxHeight, "`pixels` Greatest height of the video")
+	list(flags, "video-codec", "`codecs` Accepted video codecs in order of preference: h264, vp9, av1", &o.VideoCodecs)
+	list(flags, "audio-codec", "`codecs` Accepted audio codecs in order of preference: aac, opus", &o.AudioCodecs)
+	flags.IntVar(&o.VideoItag, "video-itag", 0, "`itag` Exact video format listed by info")
+	flags.IntVar(&o.AudioItag, "audio-itag", 0, "`itag` Exact audio format listed by info")
+	flags.StringVar(&o.Preferences.Language, "audio-language", "", "`code` Language of the audio (default: original audio)")
+	flags.StringVar(&o.Container, "container", o.Container, "`format` Container of the video: auto, mp4, mkv or webm")
 }
 
 // list registers a flag with values separated by commas.
 func list(flags *flag.FlagSet, name, usage string, target *[]string) {
 	if len(*target) > 0 {
-		usage += " (default " + strings.Join(*target, ",") + ")"
+		usage += " (default: " + strings.Join(*target, ",") + ")"
 	}
 	flags.Func(name, usage, func(raw string) error {
 		*target = nil
@@ -458,8 +519,21 @@ func batch(ctx context.Context, e *engine.Engine, command string, targets []stri
 	return success
 }
 
+// diagnosis is the result of the doctor command.
+type diagnosis struct {
+	Version  string            `json:"version"`
+	FFmpeg   string            `json:"ffmpeg"`
+	CacheDir string            `json:"cache_dir"`
+	Account  string            `json:"account"`
+	Cookies  bool              `json:"cookies"`
+	Clients  map[string]string `json:"clients"`
+}
+
 // doctor checks the local requirements. It sends no request.
 func doctor(ctx context.Context, e *engine.Engine, c *config.Config) (any, error) {
+	if err := media.FindFFmpeg(c.FFmpeg); err != nil {
+		return nil, err
+	}
 	text, err := exec.CommandContext(ctx, c.FFmpeg, "-hide_banner", "-version").Output()
 	if err != nil {
 		return nil, errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
@@ -471,5 +545,5 @@ func doctor(ctx context.Context, e *engine.Engine, c *config.Config) (any, error
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	return map[string]any{"ffmpeg": strings.TrimSpace(ffmpeg), "cache_dir": c.CacheDir, "cookies": c.Cookies != "" && c.Account != config.AccountNever, "account": c.Account, "clients": e.API().Clients()}, nil
+	return diagnosis{version, strings.TrimSpace(ffmpeg), c.CacheDir, c.Account, c.Cookies != "" && c.Account != config.AccountNever, e.API().Clients()}, nil
 }

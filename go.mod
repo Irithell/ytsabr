@@ -1,4 +1,4 @@
-module ytsabr
+module github.com/Irithell/ytsabr
 
 go 1.27
 

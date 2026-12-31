@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/sabr"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/sabr"
 )
 
 // Application is a YouTube client and the identity it sends.

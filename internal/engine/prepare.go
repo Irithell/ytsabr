@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"time"
 
-	"ytsabr/internal/config"
-	"ytsabr/internal/errors"
-	"ytsabr/internal/media"
-	"ytsabr/internal/sabr"
-	"ytsabr/internal/session"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/config"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/media"
+	"github.com/Irithell/ytsabr/internal/sabr"
+	"github.com/Irithell/ytsabr/internal/session"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 const (

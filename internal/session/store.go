@@ -10,7 +10,7 @@ import (
 	"slices"
 	"sync"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // Limit is the maximum number of saved sessions.

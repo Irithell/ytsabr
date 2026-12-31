@@ -9,13 +9,26 @@ import (
 
 	"golang.org/x/text/language"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // Input is one file to join. The language is optional.
 type Input struct {
 	Path     string
 	Language string
+}
+
+// FindFFmpeg checks that the ffmpeg binary exists.
+func FindFFmpeg(path string) error {
+	_, err := exec.LookPath(path)
+	var lookup *exec.Error
+	if stderrors.As(err, &lookup) {
+		err = lookup.Err
+	}
+	if err != nil {
+		return errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
+	}
+	return nil
 }
 
 // Mux joins tracks into one file without encoding them. The extension selects the container.

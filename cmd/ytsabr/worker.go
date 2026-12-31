@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"ytsabr/internal/config"
-	"ytsabr/internal/engine"
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/config"
+	"github.com/Irithell/ytsabr/internal/engine"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 const (
@@ -136,7 +136,7 @@ func handle(ctx context.Context, e *engine.Engine, r request) (any, error) {
 	case "ping":
 		return map[string]bool{"pong": true}, nil
 	case "version":
-		return map[string]string{"version": version}, nil
+		return thisBuild(), nil
 	case "search":
 		return search(ctx, e, r.Query, r.Playlists, limit, r.MaxDuration)
 	case "playlist":
@@ -300,7 +300,6 @@ func loop(e *engine.Engine, shutdown time.Duration, signals <-chan os.Signal, in
 			}
 			ctx, finish := active.start(ctx, &r)
 			group.Go(func() {
-				defer finish()
 				if r.Op != "download" {
 					select {
 					case queries <- struct{}{}:
@@ -312,6 +311,8 @@ func loop(e *engine.Engine, shutdown time.Duration, signals <-chan os.Signal, in
 				if err != nil && ctx.Err() != nil {
 					err = context.Cause(ctx)
 				}
+				// The request ends before its answer, so a later cancellation does not find it.
+				finish()
 				reply(r.ID, answer(data, err))
 			})
 		case err := <-ended:

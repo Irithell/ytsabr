@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/media"
-	"ytsabr/internal/sabr"
-	"ytsabr/internal/session"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/media"
+	"github.com/Irithell/ytsabr/internal/sabr"
+	"github.com/Irithell/ytsabr/internal/session"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 // TestWithSession checks which failures change the session and which sessions stay saved.

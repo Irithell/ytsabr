@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // origin is the address that signs account requests.

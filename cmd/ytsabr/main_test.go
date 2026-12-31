@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"ytsabr/internal/config"
-	"ytsabr/internal/engine"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/config"
+	"github.com/Irithell/ytsabr/internal/engine"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 // proxy receives the connections of the tests and never answers, so no request reaches YouTube.
@@ -33,10 +33,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// newEngine returns an engine that uses a temporary directory. The tests send no request to YouTube.
+// newEngine returns an engine that uses a temporary directory. The test binary takes the place of ffmpeg, which no test runs.
 func newEngine(t *testing.T) *engine.Engine {
 	t.Helper()
-	e, err := engine.New(&config.Config{Account: "auto", CacheDir: t.TempDir(), FFmpeg: "ffmpeg", Language: "en", Region: "US", Concurrency: 1, MaxMemory: 1})
+	e, err := engine.New(&config.Config{Account: "auto", CacheDir: t.TempDir(), FFmpeg: os.Args[0], Language: "en", Region: "US", Concurrency: 1, MaxMemory: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +226,87 @@ func TestWithinDuration(t *testing.T) {
 	}{{600, 600, true}, {601, 600, false}, {0, 600, false}, {0, 0, true}, {9000, 0, true}} {
 		if got := withinDuration(youtube.Video{DurationSeconds: test.seconds}, test.limit); got != test.want {
 			t.Errorf("duration %d with limit %d = %t", test.seconds, test.limit, got)
+		}
+	}
+}
+
+// TestHoist checks common flags before the command, their errors and the short forms of help and version.
+func TestHoist(t *testing.T) {
+	for line, want := range map[string]string{
+		"info a --pretty":                 "info a --pretty",
+		"--pretty --concurrency 2 info a": "info --pretty --concurrency 2 a",
+		"":                                "help",
+		"-h":                              "help",
+		"--pretty --help":                 "help",
+		"help download":                   "download -h",
+		"help":                            "help",
+		"--version":                       "version",
+		"-v":                              "version",
+		"--pretty":                        "ERR_INVALID_REQUEST: command is empty",
+		"--max-height 720 download a":     "ERR_INVALID_REQUEST: flag --max-height is unknown",
+	} {
+		got, err := hoist(strings.Fields(line))
+		result := strings.Join(got, " ")
+		if err != nil {
+			result = err.Error()
+		}
+		if result != want {
+			t.Errorf("hoist(%q) = %s, want %s", line, result, want)
+		}
+	}
+}
+
+// TestCompletions checks that every script offers every command, and that the flags are printed in the form the scripts read.
+func TestCompletions(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		var output bytes.Buffer
+		if !run("completions", []string{shell}, nil, &output, io.Discard) || strings.Contains(output.String(), "%!") {
+			t.Errorf("%s script = %s", shell, output.String())
+		}
+		for _, command := range commands {
+			if !strings.Contains(output.String(), command.name) {
+				t.Errorf("%s script does not offer %s", shell, command.name)
+			}
+		}
+	}
+	for _, arguments := range [][]string{{}, {"tcsh"}, {"bash", "zsh"}} {
+		var output bytes.Buffer
+		if run("completions", arguments, nil, &output, io.Discard) || !strings.Contains(output.String(), "ERR_INVALID_REQUEST") {
+			t.Errorf("completions %v printed %s", arguments, output.String())
+		}
+	}
+}
+
+// TestHelp checks that every command has a help text with its flags in the form that the completion scripts read.
+func TestHelp(t *testing.T) {
+	for _, command := range commands {
+		var output bytes.Buffer
+		if !run(command.name, []string{"-h"}, nil, &output, io.Discard) || !strings.Contains(output.String(), "    ytsabr "+command.name+" ") {
+			t.Errorf("help of %s = %s", command.name, output.String())
+		}
+		if command.name == "download" && (strings.Count(output.String(), "\n    --max-height <pixels> ") != 1 || strings.Count(output.String(), "--pretty") != 1) {
+			t.Errorf("flags of download = %s", output.String())
+		}
+	}
+	var output bytes.Buffer
+	if !run("help", nil, nil, &output, io.Discard) || !strings.Contains(output.String(), "--shutdown-timeout-ms <ms>") {
+		t.Errorf("help = %s", output.String())
+	}
+}
+
+// TestFlagErrors checks the messages of wrong flags.
+func TestFlagErrors(t *testing.T) {
+	for line, want := range map[string]string{
+		"--other a":         "flag --other is unknown",
+		"-other a":          "flag --other is unknown",
+		"--limit x a":       `flag --limit does not accept \"x\"`,
+		"--concurrency x a": `flag --concurrency does not accept \"x\"`,
+		"--pretty=2 a":      `flag --pretty does not accept \"2\"`,
+		"a --limit":         "flag --limit has no value",
+	} {
+		var output bytes.Buffer
+		if run("search", strings.Fields(line), nil, &output, io.Discard) || !strings.Contains(output.String(), `"ERR_INVALID_REQUEST","message":"`+want+`"`) {
+			t.Errorf("search %s printed %s", line, output.String())
 		}
 	}
 }

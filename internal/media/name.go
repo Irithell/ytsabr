@@ -7,8 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 // maxName is the length limit of a file name in bytes, which leaves space for language and extension.

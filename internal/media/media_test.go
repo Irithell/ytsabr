@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 // catalog has vertical, HDR and dubbed formats.

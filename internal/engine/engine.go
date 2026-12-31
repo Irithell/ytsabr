@@ -7,11 +7,11 @@ import (
 	"slices"
 	"sync/atomic"
 
-	"ytsabr/internal/config"
-	"ytsabr/internal/errors"
-	"ytsabr/internal/media"
-	"ytsabr/internal/session"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/config"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/media"
+	"github.com/Irithell/ytsabr/internal/session"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 // maxSessions is the number of anonymous sessions tried for one operation.

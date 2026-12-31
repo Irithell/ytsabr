@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // ErrRejected reports that the server does not trust the session.

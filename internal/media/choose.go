@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 // Preferences describes the wanted tracks. Codec lists go from the most to the least wanted.

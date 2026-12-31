@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/media"
-	"ytsabr/internal/sabr"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/media"
+	"github.com/Irithell/ytsabr/internal/sabr"
 )
 
 const (

@@ -7,14 +7,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
-	"ytsabr/internal/errors"
-	"ytsabr/internal/media"
-	"ytsabr/internal/sabr"
-	"ytsabr/internal/youtube"
+	"github.com/Irithell/ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/media"
+	"github.com/Irithell/ytsabr/internal/sabr"
+	"github.com/Irithell/ytsabr/internal/youtube"
 )
 
 // DownloadOptions describes the files of one download.
@@ -98,8 +97,8 @@ func (e *Engine) Download(ctx context.Context, videoID string, options DownloadO
 	if err := options.Validate(); err != nil {
 		return nil, err
 	}
-	if _, err := exec.LookPath(e.config.FFmpeg); err != nil {
-		return nil, errors.New(errors.DependencyMissing, "ffmpeg: %v", err)
+	if err := media.FindFFmpeg(e.config.FFmpeg); err != nil {
+		return nil, err
 	}
 	started, timing := time.Now(), &Timing{Search: options.SearchTime.Milliseconds()}
 	select {

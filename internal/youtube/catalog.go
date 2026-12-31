@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 const (

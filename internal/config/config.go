@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"ytsabr/internal/errors"
+	"github.com/Irithell/ytsabr/internal/errors"
 )
 
 // Account policies.
@@ -43,23 +43,23 @@ func Bind(flags *flag.FlagSet) (*Config, error) {
 	if err != nil {
 		cache = os.TempDir()
 	}
-	flags.StringVar(&c.Cookies, "cookies", os.Getenv("YTSABR_COOKIES_PATH"), "Netscape cookies.txt file of a YouTube account")
-	flags.StringVar(&c.Account, "account", env("YTSABR_ACCOUNT", AccountAuto), "use of the account: auto, always or never")
-	flags.StringVar(&c.CacheDir, "cache-dir", env("YTSABR_CACHE_DIR", filepath.Join(cache, "ytsabr")), "directory of saved sessions and player scripts")
-	flags.StringVar(&c.Clients, "clients-file", os.Getenv("YTSABR_CLIENTS_PATH"), "JSON file with changes of the YouTube clients")
-	flags.StringVar(&c.FFmpeg, "ffmpeg", env("YTSABR_FFMPEG_PATH", "ffmpeg"), "path of the ffmpeg binary")
-	flags.StringVar(&c.Language, "language", env("YTSABR_LANGUAGE", "en"), "language of titles and YouTube messages")
-	flags.StringVar(&c.Region, "region", env("YTSABR_REGION", "US"), "country of search results")
-	flags.BoolVar(&c.Pretty, "pretty", false, "indent the JSON output")
+	flags.StringVar(&c.Cookies, "cookies", os.Getenv("YTSABR_COOKIES_PATH"), "`path` Netscape cookies.txt file of a YouTube account")
+	flags.StringVar(&c.Account, "account", env("YTSABR_ACCOUNT", AccountAuto), "`policy` Use of the account: auto, always or never")
+	flags.StringVar(&c.CacheDir, "cache-dir", env("YTSABR_CACHE_DIR", filepath.Join(cache, "ytsabr")), "`path` Directory of the saved sessions and player scripts")
+	flags.StringVar(&c.Clients, "clients-file", os.Getenv("YTSABR_CLIENTS_PATH"), "`path` JSON file with changes of the YouTube clients")
+	flags.StringVar(&c.FFmpeg, "ffmpeg", env("YTSABR_FFMPEG_PATH", "ffmpeg"), "`path` Path of the ffmpeg binary")
+	flags.StringVar(&c.Language, "language", env("YTSABR_LANGUAGE", "en"), "`code` Language of titles and YouTube messages")
+	flags.StringVar(&c.Region, "region", env("YTSABR_REGION", "US"), "`code` Country of search results")
+	flags.BoolVar(&c.Pretty, "pretty", false, "Indent the JSON output")
 	numbers := []struct {
 		name, variable, usage string
 		fallback              int
 		set                   func(int)
 	}{
-		{"concurrency", "YTSABR_MAX_CONCURRENCY", "simultaneous downloads", 4, func(n int) { c.Concurrency = n }},
-		{"max-memory-mb", "YTSABR_MAX_MEMORY_MB", "greatest size of a download kept in memory", 64, func(n int) { c.MaxMemory = n }},
-		{"timeout-ms", "YTSABR_TIMEOUT_MS", "time limit of one download, 0 for none", 1800000, func(n int) { c.Timeout = time.Duration(n) * time.Millisecond }},
-		{"shutdown-timeout-ms", "YTSABR_SHUTDOWN_TIMEOUT_MS", "time for running worker requests after a stop signal", 10000, func(n int) { c.ShutdownTimeout = time.Duration(n) * time.Millisecond }},
+		{"concurrency", "YTSABR_MAX_CONCURRENCY", "`n` Simultaneous downloads", 4, func(n int) { c.Concurrency = n }},
+		{"max-memory-mb", "YTSABR_MAX_MEMORY_MB", "`MiB` Greatest size of a download kept in memory", 64, func(n int) { c.MaxMemory = n }},
+		{"timeout-ms", "YTSABR_TIMEOUT_MS", "`ms` Time limit of one download, 0 for none", 1800000, func(n int) { c.Timeout = time.Duration(n) * time.Millisecond }},
+		{"shutdown-timeout-ms", "YTSABR_SHUTDOWN_TIMEOUT_MS", "`ms` Time for running worker requests after a stop signal", 10000, func(n int) { c.ShutdownTimeout = time.Duration(n) * time.Millisecond }},
 	}
 	for _, number := range numbers {
 		value := number.fallback
@@ -69,7 +69,7 @@ func Bind(flags *flag.FlagSet) (*Config, error) {
 			}
 		}
 		number.set(value)
-		flags.Func(number.name, number.usage+" (default "+strconv.Itoa(value)+")", func(raw string) error {
+		flags.Func(number.name, number.usage+" (default: "+strconv.Itoa(value)+")", func(raw string) error {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil {
 				return stderrors.New("not a number")
@@ -95,7 +95,7 @@ func (c *Config) Validate() error {
 	case c.Account != AccountAuto && c.Account != AccountAlways && c.Account != AccountNever:
 		return errors.New(errors.InvalidConfig, "account policy %q is unknown", c.Account)
 	case c.Account == AccountAlways && c.Cookies == "":
-		return errors.New(errors.InvalidConfig, "account policy always has no cookies")
+		return errors.New(errors.InvalidConfig, "account policy always needs a cookies file")
 	case c.Concurrency < 1:
 		return errors.New(errors.InvalidConfig, "concurrency is not positive")
 	case c.MaxMemory < 1:
